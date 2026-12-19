@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <!-- Móvil: sin zoom accidental, pantalla completa y respeto al notch -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0e14">
+  <meta name="color-scheme" content="dark">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Kanto Rebirth">
+  <meta name="application-name" content="Kanto Rebirth">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="description" content="Kanto Rebirth: RPG por turnos vertical inspirado en la 1ª generación de Pokémon.">
+  <title>Kanto Rebirth</title>
+
+  <!-- PWA -->
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+
+  <link rel="preconnect" href="https://raw.githubusercontent.com" crossorigin>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600;700&family=Press+Start+2P&display=swap">
+  <link rel="stylesheet" href="style.css">
+
+  <script src="data.js" defer></script>
+  <script src="game.js" defer></script>
+</head>
+<body>
+  <noscript><p class="noscript">Este juego necesita JavaScript activado.</p></noscript>
+
+  <div id="app">
+    <!-- ================= BARRA SUPERIOR ================= -->
+    <header class="topbar">
+      <div class="zone-info">
+        <span id="zoneName" class="zone-name">Ruta 1</span>
+        <span class="zone-sub"><span id="zoneLevels" class="zone-levels">Nv 2-5</span><span id="medals" class="medals"></span></span>
+      </div>
+      <div class="top-actions">
+        <span id="money" class="money" title="Pokédólares">500₽</span>
+        <button id="btnSpeed" class="chip" type="button" aria-label="Velocidad de combate">x1</button>
+        <button id="btnMute" class="chip" type="button" aria-label="Silenciar sonido">🔊</button>
+        <button id="btnDex" class="chip" type="button" aria-label="Pokédex">📖</button>
+        <button id="btnSettings" class="chip" type="button" aria-label="Ajustes">⚙</button>
+      </div>
+    </header>
+
+    <!-- ================= MITAD SUPERIOR: ARENA ================= -->
+    <main id="arena" class="arena zone-route1" aria-label="Arena de combate">
+      <div class="arena-deco" aria-hidden="true"></div>
+
+      <!-- Caja del rival -->
+      <section id="foeInfo" class="infobox foe-info" hidden>
+        <div class="ib-row">
+          <span id="foeName" class="ib-name">—</span>
+          <span id="foeLv" class="ib-lv">Nv1</span>
+        </div>
+        <div class="ib-tags">
+          <span id="foeTypes" class="ib-types"></span>
+          <span id="foeStatus" class="status-tag" hidden></span>
+          <span id="foeTeam" class="foe-team" hidden></span>
+        </div>
+        <div class="hp-row">
+          <span class="hp-label">PS</span>
+          <div class="hp-track"><div id="foeHpFill" class="hp-fill"></div></div>
+        </div>
+      </section>
+
+      <!-- Pokémon rival -->
+      <div id="foeSpot" class="spot foe-spot" hidden>
+        <div class="platform"></div>
+        <div class="sprite-wrap"><img id="foeSprite" class="sprite" alt="" draggable="false"></div>
+      </div>
+
+      <!-- Pokémon del jugador (espalda) -->
+      <div id="plSpot" class="spot pl-spot">
+        <div class="platform"></div>
+        <div class="sprite-wrap bob"><img id="plSprite" class="sprite back" alt="" draggable="false"></div>
+      </div>
+
+      <!-- Caja del jugador -->
+      <section id="plInfo" class="infobox pl-info">
+        <div class="ib-row">
+          <span id="plName" class="ib-name">—</span>
+          <span id="plStars" class="ib-stars" title="Estrellas de Renacimiento">★0</span>
+          <span id="plLv" class="ib-lv">Nv5</span>
+        </div>
+        <div class="ib-tags">
+          <span id="plTypes" class="ib-types"></span>
+          <span id="plStatus" class="status-tag" hidden></span>
+        </div>
+        <div class="hp-row">
+          <span class="hp-label">PS</span>
+          <div class="hp-track"><div id="plHpFill" class="hp-fill"></div></div>
+        </div>
+        <div class="hp-num"><span id="plHpText">0/0</span></div>
+        <div class="exp-row">
+          <span class="exp-label">EXP</span>
+          <div class="exp-track"><div id="plExpFill" class="exp-fill"></div></div>
+        </div>
+      </section>
+
+      <!-- Mensaje cuando no hay combate -->
+      <div id="idleHint" class="idle-hint">
+        <div class="grass-tuft" aria-hidden="true"><span></span><span></span><span></span></div>
+        <p>Pulsa <b>BUSCAR</b> para<br>explorar la zona</p>
+        <button id="gymCta" class="gym-cta" type="button" hidden></button>
+      </div>
+
+      <div id="fxLayer" class="fx-layer" aria-hidden="true"></div>
+      <div id="flash" class="flash" aria-hidden="true"></div>
+    </main>
+
+    <!-- ================= MITAD INFERIOR ================= -->
+    <section id="log" class="log" aria-live="polite">
+      <p id="logPrev" class="log-prev"></p>
+      <p id="logCur" class="log-cur">¡Bienvenido a Kanto!</p>
+    </section>
+
+    <section class="controls">
+      <div id="moves" class="moves"></div>
+
+      <div class="actions">
+        <button id="btnMain" class="act act-main" type="button">⚔ BUSCAR</button>
+        <button id="btnBag" class="act act-sub" type="button"><i aria-hidden="true">🎒</i><span>MOCHILA</span></button>
+        <button id="btnTeam" class="act act-sub" type="button"><i aria-hidden="true">👥</i><span>EQUIPO</span></button>
+      </div>
+
+      <div class="utility">
+        <button id="btnHeal" class="util-btn util-heal" type="button">✚ Centro</button>
+        <button id="btnShop" class="util-btn util-shop" type="button">🛒 Tienda</button>
+        <button id="btnRebirth" class="util-btn util-reb" type="button">🥚 Renacer</button>
+        <button id="btnMap" class="util-btn util-map" type="button">🗺 Mapa</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- ================= SELECCIÓN DE INICIAL ================= -->
+  <div id="starter" class="starter" hidden>
+    <div class="starter-inner">
+      <img class="starter-ball" src="icon.svg" alt="" draggable="false">
+      <h1 class="starter-title">Kanto<br>Rebirth<span>Fase 3 · Gimnasios y Renacimiento</span></h1>
+      <p class="starter-sub">El Profesor Oak te ofrece un compañero.<br>¡Elige bien!</p>
+      <div id="starterList" class="starter-list"></div>
+      <p class="starter-foot">La partida se guarda automáticamente en este dispositivo.</p>
+    </div>
+  </div>
+
+  <!-- ================= EVOLUCIÓN ================= -->
+  <div id="evo" class="evo" aria-live="assertive">
+    <div class="evo-rays" aria-hidden="true"></div>
+    <div class="evo-stage"><img id="evoImg" class="evo-sprite" alt="" draggable="false"></div>
+    <p id="evoText" class="evo-text"></p>
+    <button id="evoBtn" class="act act-main evo-btn" type="button" hidden>CONTINUAR</button>
+  </div>
+
+  <!-- ================= RENACIMIENTO (huevo) ================= -->
+  <div id="reb" class="reb" aria-live="assertive">
+    <div class="evo-rays" aria-hidden="true"></div>
+    <div id="rebStage" class="reb-stage"></div>
+    <p id="rebText" class="evo-text reb-text"></p>
+    <button id="rebBtn" class="act act-main evo-btn" type="button" hidden>¡GENIAL!</button>
+  </div>
+
+  <!-- ================= MODAL GENÉRICO ================= -->
+  <div id="modal" class="modal"></div>
+</body>
+</html>
