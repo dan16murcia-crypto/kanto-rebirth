@@ -2037,3 +2037,218 @@ html, body { height: 100%; height: 100dvh; }
   .act-main { font-size: 22px; }
   .pl-info { max-width: 228px; }
 }
+
+/* =====================================================================
+   FASE 5 · ASCENSIÓN, POKÉDEX 649 Y MAZMORRAS
+   ===================================================================== */
+/* ---------- Ascensión 💎 ---------- */
+.asc-badge {
+  display: inline-flex; align-items: center;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 15px;
+  color: #fff;
+  background: linear-gradient(90deg, #8a4dff, #ffb84a);
+  box-shadow: 0 0 6px rgba(193,139,255,.6);
+}
+.asc-badge.big { font-size: 22px; padding: 2px 10px; }
+.asc-badge.up { animation: pulse 1.4s ease-in-out infinite; }
+.mr-asc { font-size: 15px; color: #e3c8ff; margin-left: 2px; }
+.md-bonus.asc { color: #e3c8ff; }
+@keyframes prismAura {
+  0%   { filter: drop-shadow(0 0 6px #c18bff) drop-shadow(0 0 2px #ffd84a); }
+  50%  { filter: drop-shadow(0 0 10px #ffd84a) drop-shadow(0 0 4px #8a4dff); }
+  100% { filter: drop-shadow(0 0 6px #c18bff) drop-shadow(0 0 2px #ffd84a); }
+}
+.sprite-wrap.ascended .sprite, .rp-mon.ascended img { animation: prismAura 2.2s ease-in-out infinite; }
+.sprite-wrap.ascended::before {
+  content: '';
+  position: absolute; left: 10%; right: 10%; bottom: 2%; height: 16%;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, #c18bff, #ffd84a, #7ad7ff, #c18bff);
+  opacity: .55;
+  filter: blur(4px);
+  animation: spinGlow 3s linear infinite;
+  pointer-events: none;
+}
+.reb.ascend { background: radial-gradient(circle at 50% 42%, #3a1f5e 0%, #0d0716 72%); }
+.reb-mon.prism-charge { animation: prismCharge 1.3s ease-in forwards; }
+@keyframes prismCharge { 0% { filter: none; transform: scale(1); } 100% { filter: brightness(2.2) drop-shadow(0 0 20px #c18bff); transform: scale(1.15); } }
+.reb-stage.ascended-stage .reb-mon { animation: prismAura 1.6s ease-in-out infinite, hatchPop 600ms cubic-bezier(.2,.9,.3,1.4); }
+.asc-big { color: #e3c8ff; }
+.asc-preview { display: flex; align-items: center; gap: 12px; margin: 6px 0; }
+.asc-preview .rp-mon img { width: 96px; height: 96px; image-rendering: pixelated; }
+.asc-checks { list-style: none; margin: 4px 0 10px; padding: 0; }
+.asc-checks li { padding: 5px 8px; margin: 3px 0; border-radius: 8px; background: var(--bg2); font-size: 19px; }
+.asc-checks li.no { color: #ffb0a0; }
+.asc-go { width: 100%; background: linear-gradient(180deg, #b47bff, #7a3fd0) !important; color: #fff !important; }
+.mr-tag.ready.asc { background: linear-gradient(90deg, #8a4dff, #ffb84a); color: #fff; }
+
+/* ---------- Pokédex por regiones ---------- */
+.dex-total { font-size: 18px; color: var(--muted); margin-left: 6px; }
+.dex-tabs { margin-bottom: 8px; }
+.dex-tabs .tab-btn span { font-size: 15px; color: var(--muted); margin-left: 4px; }
+.dex-tabs .tab-btn.active span { color: inherit; }
+
+/* ---------- Selector de Mazmorras ---------- */
+.hunter-card { display: flex; flex-direction: column; padding: 8px 12px; margin-bottom: 8px; border-radius: 12px; border: 2px solid #c18bff; background: rgba(138,77,255,.14); }
+.hunter-card small { font-size: 16px; color: #d8c8ff; }
+.dg-regions { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.dg-region, .dg-tier {
+  display: flex; flex-direction: column; align-items: center; gap: 0;
+  padding: 6px 4px;
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg2);
+  color: var(--text, #e9edf4);
+  font-family: inherit;
+  line-height: 1.05;
+}
+.dg-region i { font-style: normal; font-size: 26px; }
+.dg-region b, .dg-tier b { font-size: 20px; }
+.dg-region small, .dg-tier small { font-size: 15px; color: var(--muted); }
+.dg-region.sel, .dg-tier.sel { border-color: var(--accent); background: rgba(255,203,5,.14); box-shadow: 0 0 0 2px rgba(255,203,5,.25); }
+.dg-tiers { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.dg-tier { padding: 5px 2px; }
+.dg-tier.omega b { color: #e3c8ff; }
+.dg-brief { display: flex; align-items: center; gap: 10px; margin: 10px 0 6px; padding: 8px; border-radius: 12px; background: var(--bg2); border: 2px solid var(--line); }
+.dg-boss-prev { position: relative; width: 84px; height: 84px; flex: 0 0 auto; display: grid; place-items: center; }
+.dg-boss-prev img { width: 84px; height: 84px; image-rendering: pixelated; }
+.dg-mut { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 10px; background: rgba(255,90,60,.12); border: 2px solid rgba(255,120,80,.5); }
+.dg-mut i { font-style: normal; font-size: 26px; }
+.dg-mut span { display: flex; flex-direction: column; line-height: 1.1; }
+.dg-mut small { font-size: 16px; color: #ffd0c0; }
+.recruit-card { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 14px; background: radial-gradient(circle at 25% 50%, rgba(79,216,168,.3), var(--bg2) 70%); animation: hatchPop 500ms cubic-bezier(.2,.9,.3,1.4); }
+.recruit-card img { width: 96px; height: 96px; image-rendering: pixelated; flex: 0 0 auto; }
+.recruit-card div { display: flex; flex-direction: column; gap: 2px; line-height: 1.1; }
+.recruit-card b { font-size: 22px; color: #9ff5d2; }
+.recruit-card small { font-size: 16px; color: #c3cbd9; }
+
+/* ---------- Mazmorra a pantalla completa ---------- */
+body.in-dungeon { overflow: hidden; }
+.dungeon {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  padding: calc(4px + env(safe-area-inset-top, 0px)) 6px calc(6px + env(safe-area-inset-bottom, 0px));
+  gap: 5px;
+  background: #07090f;
+  color: #e9edf4;
+  font-family: var(--font-ui);
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.dungeon[hidden] { display: none; }
+.dg-top { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.dg-floor { display: flex; flex-direction: column; line-height: 1; min-width: 74px; }
+.dg-floor b { font-size: 24px; color: var(--accent); }
+.dg-floor small { font-size: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 110px; }
+.dg-bars { flex: 1 1 auto; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.dg-bar { display: flex; align-items: center; gap: 5px; font-size: 15px; line-height: 1; }
+.dg-bar span { width: 70px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #c3cbd9; }
+.dg-bar i { flex: 1 1 auto; height: 9px; border: 2px solid #000; border-radius: 6px; background: #2b3240; overflow: hidden; }
+.dg-bar em { display: block; height: 100%; width: 100%; background: var(--hp-g); transition: width .25s; }
+.dg-bar em.mid { background: var(--hp-y); }
+.dg-bar em.low { background: var(--hp-r); }
+.dg-bar.belly em { background: linear-gradient(90deg, #f09a3e, #f8d070); }
+.dg-bar.belly em.low { background: #b33; }
+.dg-bar b { min-width: 58px; text-align: right; font-size: 15px; font-weight: 400; }
+.dg-boss { display: flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 10px; border: 2px solid #ff3b6b; background: rgba(60,8,20,.9); flex: 0 0 auto; }
+.dg-boss[hidden] { display: none; }
+.dg-boss b { font-size: 17px; color: #ffb0c0; white-space: nowrap; font-weight: 400; }
+.dg-boss i { flex: 1 1 auto; height: 10px; border: 2px solid #000; border-radius: 6px; background: #2b1020; overflow: hidden; }
+.dg-boss em { display: block; height: 100%; background: linear-gradient(90deg, #ff3b6b, #ff8a3a); transition: width .25s; }
+.dg-boss span { font-size: 17px; min-width: 32px; text-align: right; }
+.dg-stage {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 160px;
+  border: 3px solid #000;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #000;
+}
+.dg-stage canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.dg-stage.floor-in { animation: floorIn .6s ease-out; }
+@keyframes floorIn { from { filter: brightness(0); } to { filter: brightness(1); } }
+.dg-chips { position: absolute; left: 6px; top: 6px; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; pointer-events: none; }
+.dg-chips span { padding: 1px 7px; border-radius: 999px; background: rgba(0,0,0,.6); font-size: 15px; }
+.dg-loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: #07090f; }
+.dg-loading[hidden] { display: none; }
+.dg-loading p { margin: 0; font-size: 20px; }
+.dg-loading i { width: 70%; height: 12px; border: 2px solid #000; border-radius: 8px; background: #2b3240; overflow: hidden; }
+.dg-loading em { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #8a4dff, #ffb84a); transition: width .2s; }
+.dg-spinner { font-size: 44px; animation: eggIdle 1.2s ease-in-out infinite; }
+.dg-log { flex: 0 0 auto; height: 50px; padding: 4px 10px; border: 2px solid var(--line); border-radius: 10px; background: rgba(14,18,26,.95); overflow: hidden; }
+.dg-log p { margin: 0; font-size: 18px; line-height: 21px; color: #9aa6ba; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dg-log p.cur { color: #fff; }
+.dg-controls { flex: 0 0 auto; display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: end; }
+.dg-pad { display: grid; grid-template-columns: repeat(3, 46px); grid-template-rows: repeat(3, 46px); gap: 3px; }
+.dg-dir {
+  border: 2px solid #000;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #3a4458, #262d3c);
+  color: #fff;
+  font-size: 22px;
+  box-shadow: 0 3px 0 #000;
+  touch-action: none;
+}
+.dg-dir:active { transform: translateY(2px); box-shadow: none; background: #4a5670; }
+.dg-dir.wait { font-size: 18px; background: linear-gradient(180deg, #2a3242, #1b2130); }
+.dg-acts { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.dg-moves { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.dg-move {
+  position: relative;
+  display: flex; flex-direction: column; align-items: flex-start;
+  min-height: 44px;
+  padding: 3px 7px;
+  border: 2px solid #000;
+  border-radius: 10px;
+  background: var(--tc);
+  color: var(--tt);
+  font-family: inherit;
+  line-height: 1.02;
+  text-align: left;
+  box-shadow: inset 0 -3px 0 rgba(0,0,0,.25), 0 2px 0 #000;
+  overflow: hidden;
+}
+.dg-move b { font-size: 17px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.dg-move small { font-size: 14px; opacity: .9; }
+.dg-move em { position: absolute; right: 3px; top: 3px; padding: 0 4px; border-radius: 5px; font-style: normal; font-size: 13px; background: #fff; color: #000; }
+.dg-move em.super { background: #46e07a; }
+.dg-move em.weak { background: #ffb070; }
+.dg-move em.immune { background: #555; color: #ccc; text-decoration: line-through; }
+.dg-move:disabled { filter: grayscale(.7) brightness(.6); }
+.dg-row { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 4px; }
+.dg-btn {
+  min-height: 42px;
+  border: 2px solid #000;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #4a5468, #343c4e);
+  color: #fff;
+  font-family: inherit;
+  font-size: 17px;
+  box-shadow: 0 2px 0 #000;
+  white-space: nowrap;
+}
+.dg-btn.basic { background: linear-gradient(180deg, #ffe680, #ffb800); color: #2a1600; }
+.dg-btn:active, .dg-move:active { transform: translateY(2px); box-shadow: none; }
+@media (max-width: 370px) {
+  .dg-pad { grid-template-columns: repeat(3, 40px); grid-template-rows: repeat(3, 40px); }
+  .dg-move b { font-size: 15px; }
+  .dg-btn { font-size: 15px; }
+}
+@media (max-height: 660px) {
+  .dg-log { height: 44px; }
+  .dg-log p { font-size: 16px; line-height: 18px; }
+  .dg-pad { grid-template-columns: repeat(3, 40px); grid-template-rows: repeat(3, 40px); }
+  .dg-move { min-height: 38px; }
+  .dg-btn { min-height: 36px; }
+}
+.recruit-card .var-badge { align-self: flex-start; }
+.dg-btn { padding: 0 4px; overflow: hidden; text-overflow: ellipsis; }

@@ -16,7 +16,8 @@ const DATA = {
      ------------------------------------------------------------------- */
   CONFIG: {
     starterLevel: 5,
-    maxLevel: 100,               // nivel máximo de TUS Pokémon (los rivales de la Cueva pueden superarlo)
+    maxLevel: 100,               // nivel máximo de TUS Pokémon sin Ascensión (los rivales pueden superarlo)
+    dexTotal: 649,               // Pokédex completa: Kanto en data.js + Gen 2-5 cargados desde PokéAPI
     spriteBase: 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/',
     itemSpriteBase: 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/',
     speeds: [1, 2, 4],
@@ -72,6 +73,7 @@ const DATA = {
     /* ---- Renacimiento (Prestigio ★) ---- */
     rebirthBaseLevel: 20,
     rebirthLevelStep: 5,
+    rebirthReqCap: 100,          // el nivel exigido para renacer nunca pasa de 100 (★ infinitas)
     rebirthLevel: 1,
     rebirthStatBonus: 0.20,
     rebirthExpBonus: 0.35,
@@ -82,7 +84,7 @@ const DATA = {
 
     /* ---- Objetos ---- */
     reviveRatio: 0.5,            // Revivir devuelve el 50 % de los PS
-    vitaminMax: 10,              // dosis máximas por estadística y Pokémon
+    vitaminMax: 30,              // dosis máximas por estadística y Pokémon
     vitaminBonus: 0.03,          // +3 % a esa estadística por dosis (se conserva al renacer)
     expShareRatio: 0.5,          // Repartir EXP: el portador recibe el 50 % aunque no combata
     luckyEggMult: 1.5,
@@ -93,6 +95,19 @@ const DATA = {
     amuletCoinMult: 1.5,
     lureDurations: { rare: 10, alpha: 5, shiny: 10 },
     shinyIncenseMult: 5,
+
+    xlCandyLevels: 10,           // Caramelo XL: +10 niveles de golpe
+
+    /* ---- Ascensión (💎): rompe el techo de nivel ---- */
+    ascension: {
+      minStars: 10,              // ★ mínimas para ascender
+      levelStep: 50,             // +50 niveles de techo por rango (Nv 150, 200, 250…)
+      statMult: 1.5,             // x1,5 a todas las estadísticas por cada 💎 (multiplicativo)
+      baseCost: 1000000,         // 💎1 = 1.000.000 ₽ …
+      costMult: 2,               // … y x2 por cada rango siguiente
+      shardsBase: 3,             // Fragmentos de Ascensión: 3 para 💎1 …
+      shardsStep: 2              // … +2 por cada rango siguiente (5, 7, 9…)
+    },
 
     /* ---- Tutor de MTs ---- */
     tmCompatibility: 'type',     // 'type' = solo Pokémon de tipos compatibles · 'all' = cualquiera (builds rotas)
@@ -109,20 +124,64 @@ const DATA = {
       warCryBonus: 0.15
     },
 
-    /* ---- Incursiones ---- */
-    raid: {
-      entry: 30000,
-      hpMult: 3,
-      levelOffset: 3,            // nivel del jefe = tu Pokémon más alto + 3
-      minLevel: 15,
-      maxLevel: 100,
-      moneyBase: 20000,
-      moneyPerLevel: 500,
-      candies: [1, 3],
+    /* ---- Mazmorras "Mundo Misterioso" (dungeon.js) ---- */
+    dungeon: {
+      pokeApi: 'https://pokeapi.co/api/v2/',                                              // fuente principal
+      pokeApiMirror: 'https://raw.githubusercontent.com/PokeAPI/api-data/master/data/api/v2/', // espejo oficial (JSON estático)
+      speciesPerRun: 12,         // especies distintas que pueblan una expedición
+      followersMax: 3,           // aliados reclutados que te siguen por el mapa
+      bagMax: 16,                // capacidad de la Bolsa de Mazmorra
+      startKit: { apple: 1, oranberry: 2 },
+      bellyMax: 100,
+      bellyPerTurn: 0.1,         // la Tripa baja 1 punto cada 10 turnos
+      starvePct: 0.03,           // con la Tripa a 0 pierdes un 3 % de PS por turno
+      regenPct: 0.01,            // al caminar se recupera un 1 % de PS por turno
+      statusTurns: [4, 8],       // duración de los estados alterados en la mazmorra
+      poisonPct: 0.04,
+      mapW: 44, mapH: 34,
+      roomsMin: 5, roomsMax: 8,
+      enemiesPerFloor: [4, 7],
+      spawnEvery: 30,            // turnos entre apariciones nuevas
+      maxEnemies: 10,
+      itemsPerFloor: [5, 8],
+      moneyPile: [0.4, 1.2],     // montones de ₽: nivel · 200 · (aleatorio en este rango)
+      trapsPerFloor: [3, 6],
+      monsterHouseChance: 18,    // % de que un piso tenga Casa de Monstruos
+      shopChance: 22,            // % de que un piso tenga Mercader Kecleon
+      shopPriceMult: 1,
+      projectileRange: 4,
+      areaRadius: 2,
+      basicPower: 30,            // Ataque básico (sin PP)
+      expMult: 1,
+      expShareParty: 0.25,       // el resto del equipo aprende un 25 %
+      recruitBase: 12,           // % de reclutamiento al derrotar a un salvaje
+      recruitBoss: 70,           // % de reclutamiento del Jefe derrotado
+      recruitLegendMult: 0.5,    // los legendarios salvajes son más difíciles de reclutar
+      friendRibbonBonus: 15,     // Lazo Amistad: +15 puntos
+      hunterWinsPerRank: 10,     // Rango de Cazador: 1 rango cada 10 victorias (Incursiones + Mazmorras)
+      hunterRecruitPerRank: 2,   // +2 % de reclutamiento por rango
+      hunterMoneyPerRank: 0.05,  // +5 % de ₽ por rango
+      friendLevel: 25,           // evoluciones por amistad/hora/lugar → por nivel
+      stoneLevel: 35,            // piedras que no existen en Kanto (Alba, Noche…) → por nivel
+      bossLevelBonus: 5,
+      bossShield: { atPct: 50, reduction: 0.6, turns: 3, stunTurns: 1 },
+      tiers: {
+        t1:    { name: 'Tier 1', level: 50,  floors: 3, price: 30000,   shards: 1,  bossHp: 4, legend: false, money: 60000,   exclusive: 0,  serum: 0,  scroll: 0,  mythic: 0 },
+        t2:    { name: 'Tier 2', level: 100, floors: 4, price: 100000,  shards: 2,  bossHp: 4, legend: false, money: 180000,  exclusive: 12, serum: 4,  scroll: 4,  mythic: 4 },
+        t3:    { name: 'Tier 3', level: 180, floors: 5, price: 350000,  shards: 4,  bossHp: 5, legend: false, money: 500000,  exclusive: 25, serum: 8,  scroll: 8,  mythic: 10 },
+        t4:    { name: 'Tier 4', level: 260, floors: 6, price: 750000,  shards: 7,  bossHp: 5, legend: true,  money: 1100000, exclusive: 40, serum: 14, scroll: 14, mythic: 18 },
+        omega: { name: 'Omega',  level: 0,   floors: 6, price: 1500000, shards: 12, bossHp: 6, legend: true,  money: 2500000, exclusive: 60, serum: 25, scroll: 22, mythic: 30, omega: true }
+      },
+      floorShardChance: { t1: 4, t2: 8, t3: 12, t4: 18, omega: 25 },   // % por piso de encontrar un Fragmento en el suelo
       tmChance: 35,
-      stoneChance: 35,
-      serumChance: 8,
-      catchChance: { pokeball: 15, greatball: 25, ultraball: 40, masterball: 100 }
+      mutators: {
+        tough:  { name: 'Piel Dura',        icon: '🪨', desc: 'Los rivales reciben un 35 % menos de daño.' },
+        speed:  { name: 'Velocidad x2',     icon: '💨', desc: 'Los rivales actúan dos veces por turno.' },
+        toxic:  { name: 'Tormenta Tóxica',  icon: '☣️', desc: 'Cada 4 turnos todos (salvo Veneno y Acero) pierden un 5 % de PS.' },
+        loot:   { name: 'Botín x2',         icon: '💰', desc: 'Dinero y objetos del suelo duplicados.' }
+      },
+      mutatorValues: { toughReduction: 0.35, toxicEvery: 4, toxicPct: 0.05, lootMult: 2 },
+      mythicHeld: { sashOnce: true, limitCritMult: 1.5, limitDefIgnore: 0.25, prismDamage: 1.35 }
     }
   },
 
@@ -144,36 +203,38 @@ const DATA = {
     bug:      { name: 'Bicho',     color: '#A8B820' },
     rock:     { name: 'Roca',      color: '#B8A038' },
     ghost:    { name: 'Fantasma',  color: '#705898' },
-    dragon:   { name: 'Dragón',    color: '#7038F8' }
+    dragon:   { name: 'Dragón',    color: '#7038F8' },
+    dark:     { name: 'Siniestro', color: '#705848' },
+    steel:    { name: 'Acero',     color: '#B8B8D0' }
   },
 
   /* En la 1ª Gen la categoría física/especial depende del TIPO del movimiento. */
-  SPECIAL_TYPES: ['fire', 'water', 'electric', 'grass', 'ice', 'psychic', 'dragon'],
+  SPECIAL_TYPES: ['fire', 'water', 'electric', 'grass', 'ice', 'psychic', 'dragon', 'dark'],
 
   /* -------------------------------------------------------------------
      TABLA DE EFECTIVIDAD REAL DE 1ª GENERACIÓN (Rojo/Azul)
      ------------------------------------------------------------------- */
   TYPE_CHART: {
-    normal:   { rock: 0.5, ghost: 0 },
-    fire:     { fire: 0.5, water: 0.5, grass: 2, ice: 2, bug: 2, rock: 0.5, dragon: 0.5 },
+    normal:   { rock: 0.5, ghost: 0, steel: 0.5 },
+    fire:     { fire: 0.5, water: 0.5, grass: 2, ice: 2, bug: 2, rock: 0.5, dragon: 0.5, steel: 2 },
     water:    { fire: 2, water: 0.5, grass: 0.5, ground: 2, rock: 2, dragon: 0.5 },
     electric: { water: 2, electric: 0.5, grass: 0.5, ground: 0, flying: 2, dragon: 0.5 },
-    grass:    { fire: 0.5, water: 2, grass: 0.5, poison: 0.5, ground: 2, flying: 0.5, bug: 0.5, rock: 2, dragon: 0.5 },
-    ice:      { water: 0.5, grass: 2, ice: 0.5, ground: 2, flying: 2, dragon: 2 },
-    fighting: { normal: 2, ice: 2, poison: 0.5, flying: 0.5, psychic: 0.5, bug: 0.5, rock: 2, ghost: 0 },
-    poison:   { grass: 2, poison: 0.5, ground: 0.5, bug: 2, rock: 0.5, ghost: 0.5 },
-    ground:   { fire: 2, electric: 2, grass: 0.5, poison: 2, flying: 0, bug: 0.5, rock: 2 },
-    flying:   { electric: 0.5, grass: 2, fighting: 2, bug: 2, rock: 0.5 },
-    psychic:  { fighting: 2, poison: 2, psychic: 0.5 },
-    bug:      { fire: 0.5, grass: 2, fighting: 0.5, poison: 2, flying: 0.5, psychic: 2, ghost: 0.5 },
-    rock:     { fire: 2, ice: 2, fighting: 0.5, ground: 0.5, flying: 2, bug: 2 },
-    ghost:    { normal: 0, psychic: 0, ghost: 2 },
-    dragon:   { dragon: 2 }
+    grass:    { fire: 0.5, water: 2, grass: 0.5, poison: 0.5, ground: 2, flying: 0.5, bug: 0.5, rock: 2, dragon: 0.5, steel: 0.5 },
+    ice:      { water: 0.5, grass: 2, ice: 0.5, ground: 2, flying: 2, dragon: 2, steel: 0.5 },
+    fighting: { normal: 2, ice: 2, poison: 0.5, flying: 0.5, psychic: 0.5, bug: 0.5, rock: 2, ghost: 0, dark: 2, steel: 2 },
+    poison:   { grass: 2, poison: 0.5, ground: 0.5, bug: 2, rock: 0.5, ghost: 0.5, steel: 0 },
+    ground:   { fire: 2, electric: 2, grass: 0.5, poison: 2, flying: 0, bug: 0.5, rock: 2, steel: 2 },
+    flying:   { electric: 0.5, grass: 2, fighting: 2, bug: 2, rock: 0.5, steel: 0.5 },
+    psychic:  { fighting: 2, poison: 2, psychic: 0.5, dark: 0, steel: 0.5 },
+    bug:      { fire: 0.5, grass: 2, fighting: 0.5, poison: 2, flying: 0.5, psychic: 2, ghost: 0.5, dark: 2, steel: 0.5 },
+    rock:     { fire: 2, ice: 2, fighting: 0.5, ground: 0.5, flying: 2, bug: 2, steel: 0.5 },
+    ghost:    { normal: 0, psychic: 0, ghost: 2, dark: 0.5, steel: 0.5 },
+    dragon:   { dragon: 2, steel: 0.5 },
+    /* Gen 2-5: Siniestro y Acero con sus relaciones clásicas de 5ª Gen */
+    dark:     { fighting: 0.5, psychic: 2, ghost: 2, dark: 0.5, steel: 0.5 },
+    steel:    { fire: 0.5, water: 0.5, electric: 0.5, ice: 2, rock: 2, steel: 0.5 }
   },
 
-  /* -------------------------------------------------------------------
-     ESTADOS ALTERADOS ('tox' = envenenamiento grave, se guarda como 'psn')
-     ------------------------------------------------------------------- */
   STATUS: {
     psn: { short: 'ENV', adj: 'envenenado', inflict: 'ha sido envenenado',                         color: '#A040A0' },
     tox: { short: 'ENV', adj: 'envenenado', inflict: 'ha sido gravemente envenenado',              color: '#7a2f7a' },
@@ -384,6 +445,68 @@ const DATA = {
 
     /* ---- Dragón ---- */
     dragon_rage:   { name: 'Furia Dragón',    type: 'dragon',   power: 0,   acc: 100,  pp: 10, fixedDamage: 40 },
+
+    /* ---- Gen 2-5 (usados por los Pokémon de las Mazmorras y por MTs) ---- */
+    pursuit:       { name: 'Persecución',     type: 'dark',     power: 40,  acc: 100,  pp: 20 },
+    faint_attack:  { name: 'Finta',           type: 'dark',     power: 60,  acc: null, pp: 20 },
+    thief:         { name: 'Ladrón',          type: 'dark',     power: 60,  acc: 100,  pp: 25 },
+    night_slash:   { name: 'Tajo Umbrío',     type: 'dark',     power: 70,  acc: 100,  pp: 15, highCrit: true },
+    crunch:        { name: 'Triturar',        type: 'dark',     power: 80,  acc: 100,  pp: 15, effect: { kind: 'stat', target: 'foe', stat: 'def', stages: -1, chance: 20 } },
+    dark_pulse:    { name: 'Pulso Umbrío',    type: 'dark',     power: 80,  acc: 100,  pp: 15, effect: { kind: 'flinch', chance: 20 } },
+    nasty_plot:    { name: 'Maquinación',     type: 'dark',     power: 0,   acc: null, pp: 20, effect: { kind: 'stat', target: 'self', stat: 'spc', stages: 2 } },
+    bullet_punch:  { name: 'Puño Bala',       type: 'steel',    power: 40,  acc: 100,  pp: 30, priority: 1 },
+    metal_claw:    { name: 'Garra Metal',     type: 'steel',    power: 50,  acc: 95,   pp: 35, effect: { kind: 'stat', target: 'self', stat: 'atk', stages: 1, chance: 10 } },
+    steel_wing:    { name: 'Ala de Acero',    type: 'steel',    power: 70,  acc: 90,   pp: 25, effect: { kind: 'stat', target: 'self', stat: 'def', stages: 1, chance: 10 } },
+    iron_head:     { name: 'Cabeza de Hierro', type: 'steel',   power: 80,  acc: 100,  pp: 15, effect: { kind: 'flinch', chance: 30 } },
+    flash_cannon:  { name: 'Foco Resplandor', type: 'steel',    power: 80,  acc: 100,  pp: 10, effect: { kind: 'stat', target: 'foe', stat: 'spc', stages: -1, chance: 10 } },
+    meteor_mash:   { name: 'Puño Meteoro',    type: 'steel',    power: 90,  acc: 85,   pp: 10, effect: { kind: 'stat', target: 'self', stat: 'atk', stages: 1, chance: 20 } },
+    iron_tail:     { name: 'Cola Férrea',     type: 'steel',    power: 100, acc: 75,   pp: 15, effect: { kind: 'stat', target: 'foe', stat: 'def', stages: -1, chance: 30 } },
+    iron_defense:  { name: 'Defensa Férrea',  type: 'steel',    power: 0,   acc: null, pp: 15, effect: { kind: 'stat', target: 'self', stat: 'def', stages: 2 } },
+    shadow_sneak:  { name: 'Sombra Vil',      type: 'ghost',    power: 40,  acc: 100,  pp: 30, priority: 1 },
+    shadow_claw:   { name: 'Garra Umbría',    type: 'ghost',    power: 70,  acc: 100,  pp: 15, highCrit: true },
+    shadow_ball:   { name: 'Bola Sombra',     type: 'ghost',    power: 80,  acc: 100,  pp: 15, effect: { kind: 'stat', target: 'foe', stat: 'spc', stages: -1, chance: 20 } },
+    seed_bomb:     { name: 'Bomba Germen',    type: 'grass',    power: 80,  acc: 100,  pp: 15 },
+    giga_drain:    { name: 'Gigadrenado',     type: 'grass',    power: 75,  acc: 100,  pp: 10, drain: 0.5 },
+    leaf_blade:    { name: 'Hoja Aguda',      type: 'grass',    power: 90,  acc: 100,  pp: 15, highCrit: true },
+    energy_ball:   { name: 'Energibola',      type: 'grass',    power: 90,  acc: 100,  pp: 10, effect: { kind: 'stat', target: 'foe', stat: 'spc', stages: -1, chance: 10 } },
+    signal_beam:   { name: 'Doble Rayo',      type: 'bug',      power: 75,  acc: 100,  pp: 15, effect: { kind: 'confuse', chance: 10 } },
+    x_scissor:     { name: 'Tijera X',        type: 'bug',      power: 80,  acc: 100,  pp: 15 },
+    bug_buzz:      { name: 'Zumbido',         type: 'bug',      power: 90,  acc: 100,  pp: 10, effect: { kind: 'stat', target: 'foe', stat: 'spc', stages: -1, chance: 10 } },
+    aerial_ace:    { name: 'Golpe Aéreo',     type: 'flying',   power: 60,  acc: null, pp: 20 },
+    air_slash:     { name: 'Tajo Aéreo',      type: 'flying',   power: 75,  acc: 95,   pp: 15, effect: { kind: 'flinch', chance: 30 } },
+    brave_bird:    { name: 'Pájaro Osado',    type: 'flying',   power: 120, acc: 100,  pp: 15, recoil: 0.33 },
+    dragon_breath: { name: 'Dragoaliento',    type: 'dragon',   power: 60,  acc: 100,  pp: 20, effect: { kind: 'status', status: 'par', chance: 30 } },
+    dragon_claw:   { name: 'Garra Dragón',    type: 'dragon',   power: 80,  acc: 100,  pp: 15 },
+    dragon_pulse:  { name: 'Pulso Dragón',    type: 'dragon',   power: 85,  acc: 100,  pp: 10 },
+    outrage:       { name: 'Enfado',          type: 'dragon',   power: 120, acc: 100,  pp: 10, effect: { kind: 'confuse', chance: 30 } },
+    mach_punch:    { name: 'Ultrapuño',       type: 'fighting', power: 40,  acc: 100,  pp: 30, priority: 1 },
+    brick_break:   { name: 'Demolición',      type: 'fighting', power: 75,  acc: 100,  pp: 15 },
+    aura_sphere:   { name: 'Esfera Aural',    type: 'fighting', power: 80,  acc: null, pp: 20 },
+    close_combat:  { name: 'A Bocajarro',     type: 'fighting', power: 120, acc: 100,  pp: 5,  effect: { kind: 'stat', target: 'self', stat: 'def', stages: -1 } },
+    mud_shot:      { name: 'Disparo Lodo',    type: 'ground',   power: 55,  acc: 95,   pp: 15, effect: { kind: 'stat', target: 'foe', stat: 'spd', stages: -1 } },
+    earth_power:   { name: 'Tierra Viva',     type: 'ground',   power: 90,  acc: 100,  pp: 10, effect: { kind: 'stat', target: 'foe', stat: 'spc', stages: -1, chance: 10 } },
+    rock_tomb:     { name: 'Tumba Rocas',     type: 'rock',     power: 60,  acc: 95,   pp: 15, effect: { kind: 'stat', target: 'foe', stat: 'spd', stages: -1 } },
+    power_gem:     { name: 'Joya de Luz',     type: 'rock',     power: 80,  acc: 100,  pp: 20 },
+    stone_edge:    { name: 'Roca Afilada',    type: 'rock',     power: 100, acc: 80,   pp: 5,  highCrit: true },
+    poison_fang:   { name: 'Colmillo Veneno', type: 'poison',   power: 50,  acc: 100,  pp: 15, effect: { kind: 'status', status: 'psn', chance: 30 } },
+    poison_jab:    { name: 'Puya Nociva',     type: 'poison',   power: 80,  acc: 100,  pp: 20, effect: { kind: 'status', status: 'psn', chance: 30 } },
+    sludge_bomb:   { name: 'Bomba Lodo',      type: 'poison',   power: 90,  acc: 100,  pp: 10, effect: { kind: 'status', status: 'psn', chance: 30 } },
+    psycho_cut:    { name: 'Psicocorte',      type: 'psychic',  power: 70,  acc: 100,  pp: 20, highCrit: true },
+    extrasensory:  { name: 'Paranormal',      type: 'psychic',  power: 80,  acc: 100,  pp: 20, effect: { kind: 'flinch', chance: 10 } },
+    zen_headbutt:  { name: 'Cabezazo Zen',    type: 'psychic',  power: 80,  acc: 90,   pp: 15, effect: { kind: 'flinch', chance: 20 } },
+    aqua_jet:      { name: 'Acua Jet',        type: 'water',    power: 40,  acc: 100,  pp: 20, priority: 1 },
+    water_pulse:   { name: 'Hidropulso',      type: 'water',    power: 60,  acc: 100,  pp: 20, effect: { kind: 'confuse', chance: 20 } },
+    scald:         { name: 'Escaldar',        type: 'water',    power: 80,  acc: 100,  pp: 15, effect: { kind: 'status', status: 'brn', chance: 30 } },
+    aqua_tail:     { name: 'Acua Cola',       type: 'water',    power: 90,  acc: 90,   pp: 10 },
+    flame_wheel:   { name: 'Rueda Fuego',     type: 'fire',     power: 60,  acc: 100,  pp: 25, effect: { kind: 'status', status: 'brn', chance: 10 } },
+    fire_fang:     { name: 'Colmillo Ígneo',  type: 'fire',     power: 65,  acc: 95,   pp: 15, effect: { kind: 'status', status: 'brn', chance: 10 } },
+    heat_wave:     { name: 'Onda Ígnea',      type: 'fire',     power: 95,  acc: 90,   pp: 10, effect: { kind: 'status', status: 'brn', chance: 10 } },
+    spark:         { name: 'Chispa',          type: 'electric', power: 65,  acc: 100,  pp: 20, effect: { kind: 'status', status: 'par', chance: 30 } },
+    thunder_fang:  { name: 'Colmillo Rayo',   type: 'electric', power: 65,  acc: 95,   pp: 15, effect: { kind: 'status', status: 'par', chance: 10 } },
+    discharge:     { name: 'Chispazo',        type: 'electric', power: 80,  acc: 100,  pp: 15, effect: { kind: 'status', status: 'par', chance: 30 } },
+    ice_shard:     { name: 'Canto Helado',    type: 'ice',      power: 40,  acc: 100,  pp: 30, priority: 1 },
+    ice_fang:      { name: 'Colmillo Hielo',  type: 'ice',      power: 65,  acc: 95,   pp: 15, effect: { kind: 'status', status: 'frz', chance: 10 } },
+    hyper_voice:   { name: 'Vozarrón',        type: 'normal',   power: 90,  acc: 100,  pp: 10 },
 
     /* Movimiento de emergencia cuando no quedan PP */
     struggle:      { name: 'Forcejeo',        type: 'normal',   power: 50,  acc: 100,  pp: 1,  recoil: 0.5 }
@@ -651,7 +774,8 @@ const DATA = {
 
   /* -------------------------------------------------------------------
      OBJETOS (Poké Tienda / Mochila) — tab = pestaña de la tienda
-     kind: ball · potion · revive · candy · serum · evo · held · lure · vitamin
+     kind: ball · potion · revive · candy · serum · shinyserum · scroll · shard · evo · held · lure · vitamin
+     shop: false = no se vende (botín exclusivo de Mazmorras)
      sprite: icono de PokéAPI (/sprites/items/<sprite>.png) · icon: emoji de respaldo
      ------------------------------------------------------------------- */
   SHOP_TABS: [
@@ -660,7 +784,8 @@ const DATA = {
     { id: 'evo',      name: 'Evolución',  icon: '💎' },
     { id: 'held',     name: 'Equipables', icon: '🎒' },
     { id: 'lures',    name: 'Cebos',      icon: '🌟' },
-    { id: 'vitamins', name: 'Vitaminas',  icon: '💪' }
+    { id: 'vitamins', name: 'Vitaminas',  icon: '💪' },
+    { id: 'dungeon',  name: 'Mazmorra',   icon: '🗝', shop: false }   // botín exclusivo: solo en la Mochila
   ],
 
   ITEMS: {
@@ -674,7 +799,8 @@ const DATA = {
     superpotion:  { name: 'Superpoción',    tab: 'meds',     kind: 'potion',  price: 400,    heal: 50,   sprite: 'super-potion',  icon: '🧴', desc: 'Restaura 50 PS a un Pokémon.' },
     hyperpotion:  { name: 'Hiperpoción',    tab: 'meds',     kind: 'potion',  price: 1500,   heal: 200,  sprite: 'hyper-potion',  icon: '🧴', desc: 'Restaura 200 PS a un Pokémon.' },
     revive:       { name: 'Revivir',        tab: 'meds',     kind: 'revive',  price: 3000,               sprite: 'revive',        icon: '💛', desc: 'Reanima a un Pokémon debilitado con el 50 % de sus PS. También en combate.' },
-    rarecandy:    { name: 'Caramelo Raro',  tab: 'meds',     kind: 'candy',   price: 15000,              sprite: 'rare-candy',    icon: '🍬', desc: 'Sube 1 nivel al instante.' },
+    rarecandy:    { name: 'Caramelo Raro',  tab: 'meds',     kind: 'candy',   price: 15000,  levels: 1,  sprite: 'rare-candy',    icon: '🍬', desc: 'Sube 1 nivel al instante.' },
+    xlcandy:      { name: 'Caramelo XL',    tab: 'meds',     kind: 'candy',   price: 120000, levels: 10, sprite: 'exp-candy-xl',  icon: '🍭', desc: 'Sube 10 niveles de golpe (hasta su nivel máximo).' },
     alphaserum:   { name: 'Suero Alfa',     tab: 'meds',     kind: 'serum',   price: 100000,             sprite: 'red-orb',       icon: '🧪', desc: 'Convierte para siempre a un Pokémon en ALFA (+40 % estadísticas, más grande y con aura roja).' },
     /* ---- Evolución ---- */
     firestone:    { name: 'Piedra Fuego',   tab: 'evo',      kind: 'evo',     price: 12000,              sprite: 'fire-stone',    icon: '🔥', desc: 'Vulpix, Growlithe y Eevee.' },
@@ -695,11 +821,19 @@ const DATA = {
     alphalure:    { name: 'Cebo Alfa',      tab: 'lures',    kind: 'lure',    price: 40000,  lure: 'alpha', sprite: 'honey',        icon: '🔴', desc: 'Los próximos 5 encuentros salvajes serán Alfa.' },
     shinyincense: { name: 'Incienso Shiny', tab: 'lures',    kind: 'lure',    price: 60000,  lure: 'shiny', sprite: 'shiny-charm',  icon: '✨', desc: '10 combates: probabilidad de Shiny x5.' },
     /* ---- Vitaminas ---- */
-    hpup:         { name: 'Más PS',         tab: 'vitamins', kind: 'vitamin', price: 10000,  stat: 'hp',  sprite: 'hp-up',   icon: '❤️', desc: '+3 % de PS (máx. 10 por Pokémon). Se conserva al renacer.' },
-    protein:      { name: 'Proteína',       tab: 'vitamins', kind: 'vitamin', price: 10000,  stat: 'atk', sprite: 'protein', icon: '💪', desc: '+3 % de Ataque (máx. 10). Se conserva al renacer.' },
-    iron:         { name: 'Hierro',         tab: 'vitamins', kind: 'vitamin', price: 10000,  stat: 'def', sprite: 'iron',    icon: '🛡️', desc: '+3 % de Defensa (máx. 10). Se conserva al renacer.' },
-    carbos:       { name: 'Carburante',     tab: 'vitamins', kind: 'vitamin', price: 10000,  stat: 'spd', sprite: 'carbos',  icon: '👟', desc: '+3 % de Velocidad (máx. 10). Se conserva al renacer.' },
-    calcium:      { name: 'Calcio',         tab: 'vitamins', kind: 'vitamin', price: 10000,  stat: 'spc', sprite: 'calcium', icon: '🧠', desc: '+3 % de Especial (máx. 10). Se conserva al renacer.' }
+    hpup:         { name: 'Más PS',         tab: 'vitamins', kind: 'vitamin', price: 10000,  stat: 'hp',  sprite: 'hp-up',   icon: '❤️', desc: '+3 % de PS (máx. 30 por Pokémon). Se conserva al renacer.' },
+    protein:      { name: 'Proteína',       tab: 'vitamins', kind: 'vitamin', price: 10000,  stat: 'atk', sprite: 'protein', icon: '💪', desc: '+3 % de Ataque (máx. 30). Se conserva al renacer.' },
+    iron:         { name: 'Hierro',         tab: 'vitamins', kind: 'vitamin', price: 10000,  stat: 'def', sprite: 'iron',    icon: '🛡️', desc: '+3 % de Defensa (máx. 30). Se conserva al renacer.' },
+    carbos:       { name: 'Carburante',     tab: 'vitamins', kind: 'vitamin', price: 10000,  stat: 'spd', sprite: 'carbos',  icon: '👟', desc: '+3 % de Velocidad (máx. 30). Se conserva al renacer.' },
+    calcium:      { name: 'Calcio',         tab: 'vitamins', kind: 'vitamin', price: 10000,  stat: 'spc', sprite: 'calcium', icon: '🧠', desc: '+3 % de Especial (máx. 30). Se conserva al renacer.' },
+    /* ---- Botín exclusivo de Mazmorras (no se vende) ---- */
+    ascshard:     { name: 'Fragmento de Ascensión', tab: 'dungeon', kind: 'shard', shop: false, price: 0, sprite: 'comet-shard', icon: '💠', desc: 'Cristal prismático. Necesario para la Ascensión 💎 en la Guardería.' },
+    shinyserum:   { name: 'Suero Shiny',    tab: 'dungeon',  kind: 'shinyserum', shop: false, price: 0, sprite: 'shiny-stone', icon: '✨', desc: 'Despierta para siempre el gen Shiny (+25 % estadísticas y sprite variocolor).' },
+    talentscroll: { name: 'Pergamino de Doble Talento', tab: 'dungeon', kind: 'scroll', shop: false, price: 0, sprite: 'old-sea-map', icon: '📜', desc: 'Abre un 2º hueco de Talento: dos pasivas activas a la vez.' },
+    focussash:    { name: 'Banda Focus',    tab: 'dungeon',  kind: 'held', mythic: true, shop: false, price: 0, sprite: 'focus-sash',  icon: '🎗️', desc: 'Con los PS al máximo, aguanta con 1 PS un golpe mortal (1 vez por combate o piso).' },
+    limitlens:    { name: 'Lente Rompelímites', tab: 'dungeon', kind: 'held', mythic: true, shop: false, price: 0, sprite: 'wide-lens', icon: '🔍', desc: 'Sus críticos hacen x3 e ignoran un 25 % de la defensa rival.' },
+    prismcharm:   { name: 'Amuleto Prisma', tab: 'dungeon',  kind: 'held', mythic: true, shop: false, price: 0, sprite: 'prism-scale', icon: '🔷', desc: '+35 % de daño en la Cueva Celeste y en las Mazmorras.' },
+    friendribbon: { name: 'Lazo Amistad',   tab: 'dungeon',  kind: 'held', mythic: true, shop: false, price: 0, sprite: 'soothe-bell', icon: '🎀', desc: '+15 % de probabilidad de que los Pokémon de la mazmorra quieran unirse.' }
   },
 
   /* Mensajes según los meneos de la Ball antes de escaparse (0, 1, 2 o 3) */
@@ -736,7 +870,17 @@ const DATA = {
     tm_swordsdance:  { move: 'swords_dance', price: 25000, types: ['normal', 'bug', 'grass', 'fighting', 'ground', 'rock'] },
     tm_dig:          { move: 'dig',          price: 25000, types: ['ground', 'rock', 'normal', 'fighting'] },
     tm_fly:          { move: 'fly',          price: 25000, types: ['flying', 'dragon'] },
-    tm_submission:   { move: 'submission',   price: 25000, types: ['fighting', 'normal', 'water'] }
+    tm_submission:   { move: 'submission',   price: 25000, types: ['fighting', 'normal', 'water'] },
+    tm_crunch:       { move: 'crunch',       price: 30000, types: ['dark', 'normal', 'water', 'dragon', 'fire'] },
+    tm_darkpulse:    { move: 'dark_pulse',   price: 35000, types: ['dark', 'ghost', 'psychic', 'dragon'] },
+    tm_flashcannon:  { move: 'flash_cannon', price: 35000, types: ['steel', 'rock', 'electric', 'water'] },
+    tm_ironhead:     { move: 'iron_head',    price: 35000, types: ['steel', 'rock', 'ground', 'normal'] },
+    tm_shadowball:   { move: 'shadow_ball',  price: 35000, types: ['ghost', 'psychic', 'dark', 'normal'] },
+    tm_energyball:   { move: 'energy_ball',  price: 30000, types: ['grass', 'bug'] },
+    tm_dragonpulse:  { move: 'dragon_pulse', price: 40000, types: ['dragon', 'water', 'fire'] },
+    tm_xscissor:     { move: 'x_scissor',    price: 30000, types: ['bug', 'steel', 'dark'] },
+    tm_sludgebomb:   { move: 'sludge_bomb',  price: 30000, types: ['poison', 'ghost', 'dark'] },
+    tm_aurasphere:   { move: 'aura_sphere',  price: 40000, types: ['fighting', 'psychic', 'steel'] }
   },
 
   /* -------------------------------------------------------------------
@@ -780,10 +924,67 @@ const DATA = {
   },
 
   /* Jefes posibles de las Incursiones (siempre Alfa, PS x3) */
-  RAID_BOSSES: ['gyarados', 'dragonite', 'snorlax', 'lapras', 'aerodactyl', 'arcanine', 'gengar', 'alakazam', 'machamp', 'golem',
-                'rhydon', 'kangaskhan', 'tauros', 'scyther', 'pinsir', 'exeggutor', 'starmie', 'cloyster', 'nidoking', 'nidoqueen',
-                'venusaur', 'charizard', 'blastoise', 'electabuzz', 'magmar', 'jynx', 'kabutops', 'omastar', 'ninetales', 'vaporeon',
-                'jolteon', 'flareon', 'tentacruel', 'kingler', 'dodrio', 'persian', 'hypno', 'muk', 'weezing', 'victreebel', 'vileplume'],
+  /* -------------------------------------------------------------------
+     REGIONES DE LA POKÉDEX (649) — Kanto vive en este archivo; el resto
+     se carga desde PokéAPI la primera vez y queda en caché sin conexión.
+     ------------------------------------------------------------------- */
+  REGIONS: {
+    kanto:   { name: 'Kanto',   gen: 1, range: [1, 151] },
+    johto:   { name: 'Johto',   gen: 2, range: [152, 251] },
+    hoenn:   { name: 'Hoenn',   gen: 3, range: [252, 386] },
+    sinnoh:  { name: 'Sinnoh',  gen: 4, range: [387, 493] },
+    teselia: { name: 'Teselia', gen: 5, range: [494, 649] }
+  },
+
+  /* -------------------------------------------------------------------
+     MAZMORRAS "MUNDO MISTERIOSO" (Gen 2-5, exclusivos)
+     strong: jefes de Tier 1-3 · legends: jefes de Tier 4 y Omega
+     palette: colores del suelo y las paredes del mapa
+     ------------------------------------------------------------------- */
+  DUNGEON_REGIONS: {
+    johto:   { name: 'Bosque Encina',      region: 'johto',   icon: '🌲',
+               strong: [157, 160, 154, 248, 214, 212, 227, 230, 229, 197, 196, 181, 186, 199],
+               legends: [243, 244, 245, 249, 250, 251],
+               palette: { floor: '#7d8b4f', floor2: '#74824a', wall: '#2f3a1f', wallTop: '#4d5d31', fog: '#0c1008' } },
+    hoenn:   { name: 'Pilar Celeste',      region: 'hoenn',   icon: '🌋',
+               strong: [257, 260, 254, 373, 376, 306, 330, 334, 350, 359, 365, 310, 282, 286],
+               legends: [377, 378, 379, 380, 381, 382, 383, 384, 385, 386],
+               palette: { floor: '#c4a670', floor2: '#b99c66', wall: '#5a3e26', wallTop: '#7c5a39', fog: '#120b05' } },
+    sinnoh:  { name: 'Monte Corona',       region: 'sinnoh',  icon: '🏔️',
+               strong: [392, 395, 389, 445, 448, 442, 474, 466, 467, 461, 462, 473, 468, 407],
+               legends: [480, 481, 482, 483, 484, 485, 486, 487, 488, 491, 492],
+               palette: { floor: '#8a96aa', floor2: '#808ca0', wall: '#2a3042', wallTop: '#454e66', fog: '#07090f' } },
+    teselia: { name: 'Bosque Blanco',      region: 'teselia', icon: '🌀',
+               strong: [497, 500, 503, 635, 612, 609, 553, 537, 530, 534, 598, 630, 623, 589],
+               legends: [494, 638, 639, 640, 641, 642, 643, 644, 645, 646, 647],
+               palette: { floor: '#9a87b8', floor2: '#907dae', wall: '#33254a', wallTop: '#52406e', fog: '#0b0712' } }
+  },
+
+  /* Objetos de la Bolsa de Mazmorra (se recogen del suelo; Kecleon los vende) */
+  DUNGEON_ITEMS: {
+    apple:      { name: 'Manzana',          icon: '🍎', kind: 'food',   belly: 45,  price: 300,   weight: 14, desc: '+45 de Tripa.' },
+    bigapple:   { name: 'Manzana Grande',   icon: '🍏', kind: 'food',   belly: 100, price: 900,   weight: 5,  desc: 'Llena la Tripa (+100).' },
+    oranberry:  { name: 'Baya Aranja',      icon: '🫐', kind: 'heal',   heal: 0.4,  price: 500,   weight: 14, desc: 'Recupera el 40 % de los PS del líder.' },
+    maxelixir:  { name: 'Elixir Máximo',    icon: '🧃', kind: 'pp',                 price: 1500,  weight: 5,  desc: 'Restaura todos los PP del líder.' },
+    reviveseed: { name: 'Semilla Revivir',  icon: '🌱', kind: 'revive',             price: 4000,  weight: 3,  desc: 'Se usa sola si tu líder cae: lo reanima con todos sus PS.' },
+    sleepseed:  { name: 'Semilla Dormir',   icon: '🌰', kind: 'throw',  status: 'slp', price: 700, weight: 7,  desc: 'Lánzala en línea recta: duerme al primer rival.' },
+    blastseed:  { name: 'Semilla Explosiva', icon: '💥', kind: 'throw', blast: 0.3,  price: 800,   weight: 7,  desc: 'Lánzala en línea recta: quita un 30 % de PS al primer rival.' },
+    radarorb:   { name: 'Esfera Radar',     icon: '🔵', kind: 'orb',    orb: 'radar',  price: 1200, weight: 4, desc: 'Revela todo el piso: salas, objetos y escaleras.' },
+    petrifyorb: { name: 'Esfera Petrif.',   icon: '🟤', kind: 'orb',    orb: 'petrify', price: 1500, weight: 4, desc: 'Paraliza 5 turnos a todos los rivales de la sala.' },
+    escapeorb:  { name: 'Esfera Escape',    icon: '🟢', kind: 'orb',    orb: 'escape', price: 6000, weight: 2, desc: 'Sales al instante conservando el botín y los aliados vivos.' }
+  },
+
+  /* Trampas ocultas */
+  DUNGEON_TRAPS: {
+    poison:   { name: 'Trampa Veneno',    icon: '☠️' },
+    blast:    { name: 'Trampa Explosión', icon: '💣' },
+    warp:     { name: 'Trampa Teletransporte', icon: '🌀' },
+    ppdrain:  { name: 'Trampa Quita-PP',  icon: '🔻' }
+  },
+
+  /* Alcance táctico en la mazmorra: el resto se deduce (físico = 1 casilla, especial = proyectil) */
+  AREA_MOVES: ['earthquake', 'surf', 'self_destruct', 'explosion', 'discharge', 'heat_wave', 'hyper_voice', 'blizzard',
+    'rock_slide', 'thunder', 'bug_buzz', 'petal_dance', 'thrash', 'outrage'],
 
   /* -------------------------------------------------------------------
      ZONAS Y ENCUENTROS (pesos relativos)
