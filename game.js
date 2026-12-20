@@ -1,48 +1,54 @@
 'use strict';
 /* =====================================================================
-   game.js — Motor de Kanto Rebirth · FASE 3
+   game.js — Motor de Kanto Rebirth · FASE 4
    ---------------------------------------------------------------------
    Módulos (en este orden):
      1. Utilidades y estado global
      2. Sfx      → sonido retro sintetizado con Web Audio API
-     3. Mon      → Pokémon individuales, estadísticas, variantes, estrellas y EXP
-     4. Team     → equipo (máx. 6), Caja del PC y Pokédex
-     5. Save     → localStorage, migración Fase 1/2 → Fase 3, exportar / importar
+     3. Mon      → Pokémon: estadísticas, variantes, estrellas, vitaminas y EXP
+     4. Team     → equipo (máx. 6), Caja del PC y Pokédex (151)
+     5. Save     → localStorage, migración Fase 1/2/3 → Fase 4, exportar / importar
      6. Modal    → hoja inferior genérica
      7. UI       → render, animaciones y "game juice"
      8. AI       → elección de movimiento del rival
-     9. Battle   → motor de combate por turnos (movimientos, objetos, cambios, entrenadores)
+     9. Battle   → motor de combate (salvajes, gimnasios, Liga e incursiones)
     10. Capture  → fórmula y animación de captura
-    11. Items    → uso de objetos (pociones)
-    12. Progress → EXP, subida de nivel, movimientos nuevos y evolución
-    13. Gym      → gimnasios, medallas y desbloqueos
-    14. Rebirth  → Guardería de Renacimiento (Prestigio ★)
-    15. Menus    → Mochila, Poké Tienda, Equipo / PC, Mapa, Guardería y Pokédex
-    16. Game     → controlador principal
+    11. Items    → uso de objetos (curación, caramelos, piedras, suero, cebos…)
+    12. Progress → EXP, niveles, movimientos y evolución
+    13. Gym      → gimnasios y medallas
+    14. League   → Alto Mando + Campeón (sin Centro entre combates)
+    15. Cave     → Cueva Celeste con pisos de dificultad
+    16. Raid     → incursiones contra jefes Alfa gigantes
+    17. Gacha    → huevos del Casino
+    18. Rebirth  → Guardería de Renacimiento (Prestigio ★)
+    19. Menus    → Mochila, Tienda, Equipo/PC, Mapa, Guardería, Pokédex y Ciudad
+    20. Game     → controlador principal
    ===================================================================== */
 
 /* =====================================================================
    1. UTILIDADES Y ESTADO GLOBAL
    ===================================================================== */
 const SAVE_KEY = 'pokerpg_kanto_save_v1';   // misma clave desde la Fase 1 → compatibilidad total
-const SAVE_VERSION = 3;
+const SAVE_VERSION = 4;
 const C = DATA.CONFIG;
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
-const chance = (pct) => Math.random() * 100 < pct;
+const chance = (p) => Math.random() * 100 < p;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (n) => `${Math.floor(n).toLocaleString('es-ES')}₽`;
 const pct = (x) => `${Math.round(x * 100)}%`;
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const itemSprite = (id) => C.itemSpriteBase + DATA.ITEMS[id].sprite + '.png';
 
 const State = {
   save: null,      // datos persistentes
   battle: null,    // combate en curso (no se guarda)
+  league: null,    // recorrido de la Liga en curso (no se guarda)
   busy: false      // bloquea la entrada durante animaciones
 };
 
@@ -84,7 +90,6 @@ const Sfx = {
 
   get muted() { return State.save ? State.save.settings.muted : false; },
 
-  /* Los navegadores exigen un gesto del usuario para iniciar el audio */
   unlock() {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
@@ -152,11 +157,14 @@ const Sfx = {
   statUp()    { this.seq([523, 659, 784, 1046], 0.045, { vol: 0.4 }); },
   statDown()  { this.seq([1046, 784, 659, 523], 0.045, { vol: 0.4 }); },
   status()    { this.seq([330, 262, 330, 262], 0.05, { vol: 0.4, type: 'triangle' }); },
+  freeze()    { this.seq([2093, 1760, 2349, 1568], 0.05, { vol: 0.3, type: 'sine' }); this.noise(0.2, { freq: 6000, vol: 0.3 }); },
   confused()  { this.seq([600, 450, 700, 400], 0.06, { vol: 0.35, type: 'sine' }); },
   charge()    { this.tone(300, 0.35, { to: 900, vol: 0.4, type: 'triangle' }); },
+  beam()      { this.tone(180, 0.5, { to: 1600, vol: 0.45, type: 'sawtooth' }); this.noise(0.4, { freq: 3000, vol: 0.5, delay: 0.1 }); },
   boom()      { this.noise(0.6, { freq: 900, vol: 1 }); this.tone(90, 0.6, { to: 30, vol: 0.7, type: 'sawtooth' }); },
   faint()     { this.tone(720, 0.6, { to: 60, vol: 0.6 }); },
   encounter() { this.seq([392, 523, 659, 784, 1046], 0.05, { vol: 0.45 }); },
+  legend()    { this.seq([196, 0, 233, 0, 262, 0, 311, 294, 262, 0, 392], 0.12, { vol: 0.45, type: 'sawtooth' }); this.tone(65, 1.4, { vol: 0.5, type: 'square' }); },
   run()       { this.seq([660, 520, 400], 0.05, { vol: 0.4, type: 'triangle' }); },
   levelUp()   { this.seq([523, 659, 784, 1046, 0, 1046, 1318], 0.08, { vol: 0.5 }); },
   learn()     { this.seq([659, 784, 988, 1318], 0.07, { vol: 0.45 }); },
@@ -165,26 +173,29 @@ const Sfx = {
   coin()      { this.seq([988, 1319], 0.065, { vol: 0.42 }); },
   coins()     { this.seq([988, 1319, 0, 1175, 1568, 0, 1319, 1760], 0.05, { vol: 0.35 }); },
   swap()      { this.seq([523, 392], 0.07, { vol: 0.4, type: 'triangle' }); },
+  tick()      { this.tone(1400, 0.025, { vol: 0.25 }); },
   evolveTick(i) { this.tone(380 + i * 22, 0.05, { vol: 0.28 }); },
   evolve() {
     this.seq([523, 523, 523, 659, 784, 0, 659, 784, 1046], 0.11, { vol: 0.5 });
     this.seq([262, 0, 330, 0, 392, 0, 523, 0, 523], 0.11, { vol: 0.25, type: 'triangle' });
   },
-  /* --- Variantes --- */
-  shiny() {      // cristalino y brillante
+  shiny() {
     this.seq([1568, 2093, 2637, 3136, 4186], 0.055, { vol: 0.32, type: 'sine', len: 2.4 });
     this.seq([2637, 0, 3136, 0, 3951, 0, 4699], 0.06, { vol: 0.16, type: 'triangle', delay: 0.32, len: 1.8 });
   },
-  alpha() {      // grave y amenazante
+  alpha() {
     this.tone(120, 0.9, { to: 38, vol: 0.7, type: 'sawtooth' });
     this.tone(58, 1.0, { vol: 0.55, type: 'square' });
     this.noise(0.8, { freq: 240, vol: 1 });
   },
-  /* --- Captura --- */
+  epic() {      // Suero Alfa y jefes de incursión
+    this.alpha();
+    this.seq([131, 0, 156, 0, 175, 0, 196, 233, 262], 0.12, { vol: 0.4, type: 'sawtooth', delay: 0.5 });
+  },
   throwBall() { this.tone(300, 0.4, { to: 1200, vol: 0.35, type: 'triangle' }); },
   absorb()    { this.tone(1500, 0.32, { to: 180, vol: 0.4, type: 'sine' }); this.noise(0.15, { freq: 4200, vol: 0.3 }); },
   drop()      { this.tone(180, 0.06, { vol: 0.45 }); this.tone(150, 0.05, { vol: 0.3, delay: 0.12 }); },
-  wobble(i) {   // sube de tono en cada meneo
+  wobble(i) {
     const f = [523, 698, 932][i] || 1046;
     this.noise(0.05, { freq: 900, vol: 0.5 });
     this.tone(f, 0.12, { vol: 0.45 });
@@ -196,7 +207,6 @@ const Sfx = {
     this.seq([784, 784, 784, 0, 622, 698, 784, 0, 698, 784, 1046, 0, 1046], 0.09, { vol: 0.45 });
     this.seq([392, 0, 392, 0, 311, 0, 349, 0, 392, 0, 523], 0.09, { vol: 0.22, type: 'triangle' });
   },
-  /* --- Gimnasios --- */
   gymIntro() {
     this.seq([196, 0, 196, 233, 262, 0, 294, 0, 330, 349, 392], 0.08, { vol: 0.45, type: 'sawtooth' });
     this.seq([98, 0, 98, 0, 131, 0, 147, 0, 165, 0, 196], 0.08, { vol: 0.3, type: 'square' });
@@ -205,8 +215,7 @@ const Sfx = {
     this.seq([523, 659, 784, 1046, 0, 784, 1046, 1318, 0, 1568], 0.1, { vol: 0.45 });
     this.seq([262, 330, 392, 523, 0, 392, 523, 659, 0, 784], 0.1, { vol: 0.22, type: 'triangle' });
   },
-  /* --- Renacimiento --- */
-  crack(i) {    // ascendente en cada grieta
+  crack(i) {
     const f = [392, 523, 698][i] || 880;
     this.noise(0.09, { freq: 3000, vol: 0.7 });
     this.tone(f, 0.18, { to: f * 1.5, vol: 0.4, type: 'triangle' });
@@ -226,8 +235,8 @@ const Mon = {
 
   sp(m) { return DATA.POKEDEX[m.speciesId]; },
   name(m) { return m.nickname || this.sp(m).name; },
+  learnsetOf(sp) { return Array.isArray(sp.learnset) ? sp.learnset : (DATA.LEARNSETS[sp.learnset] || []); },
 
-  /* Curvas de experiencia */
   expAt(growth, n) {
     if (n <= 1) return 0;
     switch (growth) {
@@ -240,13 +249,14 @@ const Mon = {
   },
   expFor(m, lvl) { return this.expAt(this.sp(m).growth, lvl); },
 
-  /* Multiplicadores: variante (Shiny +25 %, Alfa +40 %) y estrellas (+20 % por ★) */
+  /* Multiplicadores: variante, estrellas y vitaminas */
   variantMult(m) { return (m.isShiny ? C.shinyStatMult : 1) * (m.isAlpha ? C.alphaStatMult : 1); },
   rebirthMult(m) { return 1 + C.rebirthStatBonus * (m.rebirths || 0); },
   statMult(m) { return this.variantMult(m) * this.rebirthMult(m); },
+  vitaminMult(m, k) { return 1 + C.vitaminBonus * ((m.vitamins && m.vitamins[k]) || 0); },
   expBonusMult(m) { return 1 + C.rebirthExpBonus * (m.rebirths || 0); },
 
-  /* Estadísticas Gen 1: DV (0-15) + Stat Exp, con bonus de variante y estrellas */
+  /* Estadísticas Gen 1: DV (0-15) + Stat Exp, con bonus de variante, estrellas y vitaminas */
   calcStats(m) {
     const base = this.sp(m).base;
     const L = m.level;
@@ -256,39 +266,52 @@ const Mon = {
       const evBonus = Math.floor(Math.ceil(Math.sqrt(m.evs[k] || 0)) / 4);
       const core = Math.floor(((base[k] + m.ivs[k]) * 2 + evBonus) * L / 100);
       const raw = k === 'hp' ? core + L + 10 : core + 5;
-      s[k] = Math.floor(raw * mult);
+      s[k] = Math.floor(raw * mult * this.vitaminMult(m, k));
     }
     m.stats = s;
     return s;
   },
+  /* Recalcula conservando el daño recibido */
+  refreshStats(m) {
+    const oldMax = m.stats ? m.stats.hp : 0;
+    this.calcStats(m);
+    if (m.hp > 0) m.hp = clamp(m.hp + (m.stats.hp - oldMax), 1, m.stats.hp);
+  },
 
-  /* Los 4 últimos movimientos aprendidos hasta ese nivel */
   movesAt(speciesId, level) {
     const learned = [];
-    for (const [lv, id] of DATA.POKEDEX[speciesId].learnset) {
+    for (const [lv, id] of this.learnsetOf(DATA.POKEDEX[speciesId])) {
       if (lv <= level && DATA.MOVES[id] && !learned.includes(id)) learned.push(id);
     }
     return learned.slice(-4);
   },
 
-  /* Primera fase evolutiva (Charizard → Charmander) */
+  /* Primera fase evolutiva (Charizard → Charmander, Vaporeon → Eevee) */
   baseSpecies(speciesId) {
     let cur = speciesId;
     for (let guard = 0; guard < 6; guard++) {
-      const prev = Object.keys(DATA.POKEDEX).find((k) => DATA.POKEDEX[k].evolvesTo === cur);
+      const prev = Object.keys(DATA.POKEDEX).find((k) => {
+        const s = DATA.POKEDEX[k];
+        return s.evolvesTo === cur || (s.evoItems && Object.values(s.evoItems).includes(cur));
+      });
       if (!prev) break;
       cur = prev;
     }
     return cur;
   },
+  evoTarget(m, itemId) {
+    const e = this.sp(m).evoItems;
+    return e && e[itemId] ? e[itemId] : null;
+  },
 
-  /* Renacimiento: Nv 20 para ★1, +5 por cada estrella ya conseguida */
+  /* Renacimiento */
   rebirthReq(m) { return C.rebirthBaseLevel + C.rebirthLevelStep * (m.rebirths || 0); },
   canRebirth(m) { return m.level >= this.rebirthReq(m); },
+  inherited(m) { return Array.isArray(m.inheritedMoves) ? m.inheritedMoves : []; },
+  isInherited(m, moveId) { return this.inherited(m).includes(moveId); },
 
   dvsFrom(src) {
     const dv = { atk: clamp(src.atk | 0, 0, 15), def: clamp(src.def | 0, 0, 15), spd: clamp(src.spd | 0, 0, 15), spc: clamp(src.spc | 0, 0, 15) };
-    // En Gen 1 el DV de PS se deriva de los demás
     dv.hp = ((dv.atk & 1) << 3) | ((dv.def & 1) << 2) | ((dv.spd & 1) << 1) | (dv.spc & 1);
     return dv;
   },
@@ -319,7 +342,13 @@ const Mon = {
       isAlpha: !!extra.alpha,
       // ---- Renacimiento (Prestigio ★) ----
       rebirths: 0,
-      inheritedMove: null
+      inheritedMoves: [],
+      inheritSlots: 1,
+      inheritedMove: null,        // compatibilidad con la Fase 3 (= inheritedMoves[0])
+      // ---- Fase 4 ----
+      heldItem: null,
+      talent: null,
+      vitamins: { hp: 0, atk: 0, def: 0, spd: 0, spc: 0 }
     };
     m.exp = this.expFor(m, level);
     this.calcStats(m);
@@ -327,7 +356,15 @@ const Mon = {
     return m;
   },
 
-  /* Stat Exp de Gen 1: se suman las estadísticas base del rival derrotado */
+  /* Tus Pokémon nunca superan el nivel máximo (los rivales de la Cueva sí) */
+  capLevel(m) {
+    if (m.level <= C.maxLevel) return;
+    m.level = C.maxLevel;
+    m.exp = this.expFor(m, C.maxLevel);
+    this.calcStats(m);
+    m.hp = clamp(m.hp, 1, m.stats.hp);
+  },
+
   addStatExp(m, foeSpeciesId) {
     const b = DATA.POKEDEX[foeSpeciesId].base;
     for (const k of this.STAT_KEYS) m.evs[k] = Math.min(65535, (m.evs[k] || 0) + b[k]);
@@ -366,13 +403,14 @@ const Team = {
   get box() { return State.save.box; },
 
   hasTeam() { return !!State.save && State.save.party.length > 0; },
-  /* Primer Pokémon en pie del equipo (sale a combatir) */
   lead() { const p = this.party; return p.find((m) => m.hp > 0) || p[0] || null; },
   alive() { return this.party.filter((m) => m.hp > 0); },
-  /* Pokémon que se ve en la arena (el activo en combate o el líder fuera de él) */
+  all() { return [...this.party, ...this.box]; },
   displayed() { return State.battle ? State.battle.player.mon : this.lead(); },
+  topLevel() { return Math.max(1, ...this.all().map((m) => m.level)); },
 
   add(m) {
+    Mon.capLevel(m);
     if (this.party.length < C.partyMax) { this.party.push(m); return 'party'; }
     Mon.healFull(m);
     this.box.push(m);
@@ -380,16 +418,16 @@ const Team = {
   },
   healAll() { this.party.forEach((m) => Mon.healFull(m)); },
 
-  isRepeated(m) {
-    return [...this.party, ...this.box].some((o) => o !== m && o.speciesId === m.speciesId);
-  },
+  /* ¿Algún Pokémon del equipo lleva este objeto? */
+  partyHolds(itemId) { return this.party.some((m) => m.heldItem === itemId); },
+
+  isRepeated(m) { return this.all().some((o) => o !== m && o.speciesId === m.speciesId); },
   releaseValue(m) {
     let v = C.releaseBase + C.releasePerLevel * m.level;
     if (m.isShiny) v *= C.releaseShinyMult;
     if (m.isAlpha) v *= C.releaseAlphaMult;
     return Math.round(v * (1 + 0.5 * (m.rebirths || 0)));
   },
-  /* ¿Puede salir del equipo el Pokémon i sin dejarlo vacío o sin nadie en pie? */
   canLeaveParty(i) {
     const p = this.party;
     if (p.length <= 1) return false;
@@ -407,13 +445,13 @@ const Team = {
   },
   dexCounts() {
     const d = State.save.pokedex;
-    const ids = Object.keys(DATA.POKEDEX).filter((id) => !DATA.POKEDEX[id].trainerOnly);
+    const ids = Object.keys(DATA.POKEDEX);
     return {
       total: ids.length,
       caught: ids.filter((id) => d.caught[id]).length,
-      seen: Object.keys(d.seen).length,
-      shiny: Object.keys(d.shiny).length,
-      alpha: Object.keys(d.alpha).length
+      seen: ids.filter((id) => d.seen[id]).length,
+      shiny: ids.filter((id) => d.shiny[id]).length,
+      alpha: ids.filter((id) => d.alpha[id]).length
     };
   }
 };
@@ -423,7 +461,7 @@ const Team = {
    ===================================================================== */
 const Save = {
   migratedFromV1: false,
-  fromVersion: null,     // versión de la partida cargada (para mostrar novedades)
+  fromVersion: null,
 
   freshBag(withStarterBalls) {
     const bag = {};
@@ -441,17 +479,25 @@ const Save = {
       box: [],
       money: C.startMoney,
       bag: this.freshBag(true),
+      tms: {},                                   // MTs ganadas en incursiones (sin usar)
+      lures: { rare: 0, alpha: 0, shiny: 0 },    // combates restantes de cada cebo
       zone: 'route1',
-      badges: {},       // medalla → fecha en que se consiguió
-      gymWins: {},      // gimnasio → victorias
+      badges: {},
+      gymWins: {},
+      champion: false,
+      cave: { floor: 1, maxFloor: 1, wins: {} },
+      raidBoss: null,                            // jefe de incursión actual (rota tras cada intento)
       settings: settings ? { ...settings } : { speed: 1, muted: false, vibration: true },
-      stats: { battles: 0, wins: 0, losses: 0, runs: 0, caught: 0, released: 0, shinySeen: 0, alphaSeen: 0, gymBattles: 0, rebirths: 0 },
+      stats: {
+        battles: 0, wins: 0, losses: 0, runs: 0, caught: 0, released: 0, shinySeen: 0, alphaSeen: 0,
+        gymBattles: 0, rebirths: 0, leagueWins: 0, raidsWon: 0, eggs: 0, tmsTaught: 0, talentsRolled: 0
+      },
       pokedex: { seen: {}, caught: {}, shiny: {}, alpha: {} },
       prestige: { totalRebirths: 0 }
     };
   },
 
-  /* Acepta partidas de la Fase 1 ("player"), Fase 2 y Fase 3 */
+  /* Acepta partidas de las Fases 1, 2, 3 y 4 */
   normalize(raw) {
     this.migratedFromV1 = false;
     this.fromVersion = null;
@@ -474,7 +520,7 @@ const Save = {
     for (const k of Object.keys(base.stats)) s.stats[k] = Math.max(0, parseInt(s.stats[k], 10) || 0);
     s.prestige.totalRebirths = Math.max(0, parseInt(s.prestige.totalRebirths, 10) || 0);
 
-    // ---- Equipo y Caja (la Fase 1 tenía un único "player") ----
+    // ---- Equipo y Caja ----
     let party = Array.isArray(raw.party) ? raw.party : (raw.player ? [raw.player] : []);
     party = party.map((m) => this.normalizeMon(m)).filter(Boolean);
     let box = (Array.isArray(raw.box) ? raw.box : []).map((m) => this.normalizeMon(m)).filter(Boolean);
@@ -483,7 +529,7 @@ const Save = {
     s.party = party;
     s.box = box;
 
-    // ---- Dinero y Mochila (regalo de bienvenida al venir de la Fase 1) ----
+    // ---- Dinero, Mochila y MTs ----
     s.bag = this.freshBag(false);
     if (fromV1) {
       s.money = C.startMoney;
@@ -491,13 +537,21 @@ const Save = {
     } else {
       s.money = Number.isFinite(+raw.money) ? clamp(Math.floor(+raw.money), 0, C.maxMoney) : C.startMoney;
       if (raw.bag && typeof raw.bag === 'object') {
-        for (const id of Object.keys(s.bag)) s.bag[id] = clamp(parseInt(raw.bag[id], 10) || 0, 0, 999);
+        for (const id of Object.keys(s.bag)) s.bag[id] = clamp(parseInt(raw.bag[id], 10) || 0, 0, C.stackMax);
       } else {
         s.bag.pokeball = C.startBalls;
       }
     }
+    s.tms = {};
+    if (raw.tms && typeof raw.tms === 'object') {
+      for (const id of Object.keys(raw.tms)) if (DATA.TMS[id]) s.tms[id] = clamp(parseInt(raw.tms[id], 10) || 0, 0, C.stackMax);
+    }
+    s.lures = { rare: 0, alpha: 0, shiny: 0 };
+    if (raw.lures && typeof raw.lures === 'object') {
+      for (const k of Object.keys(s.lures)) s.lures[k] = clamp(parseInt(raw.lures[k], 10) || 0, 0, 9999);
+    }
 
-    // ---- Medallas y gimnasios (Fase 3) ----
+    // ---- Medallas, gimnasios, Liga y Cueva ----
     s.badges = {};
     if (raw.badges && typeof raw.badges === 'object') {
       for (const id of Object.keys(raw.badges)) if (DATA.BADGES[id] && raw.badges[id]) s.badges[id] = raw.badges[id];
@@ -506,12 +560,21 @@ const Save = {
     if (raw.gymWins && typeof raw.gymWins === 'object') {
       for (const id of Object.keys(raw.gymWins)) if (DATA.GYMS[id]) s.gymWins[id] = Math.max(0, parseInt(raw.gymWins[id], 10) || 0);
     }
+    s.champion = !!raw.champion;
+    s.raidBoss = DATA.POKEDEX[raw.raidBoss] ? raw.raidBoss : null;
+    const rc = raw.cave && typeof raw.cave === 'object' ? raw.cave : {};
+    const maxFloor = clamp(parseInt(rc.maxFloor, 10) || 1, 1, C.caveMaxFloor);
+    s.cave = { floor: clamp(parseInt(rc.floor, 10) || 1, 1, maxFloor), maxFloor, wins: {} };
+    if (rc.wins && typeof rc.wins === 'object') {
+      for (const f of Object.keys(rc.wins)) s.cave.wins[f] = Math.max(0, parseInt(rc.wins[f], 10) || 0);
+    }
 
     // ---- Zona actual (si está bloqueada, se vuelve a la Ruta 1) ----
     const z = DATA.ZONES[s.zone];
-    if (!z || (z.requires && !s.badges[z.requires])) s.zone = 'route1';
+    const zoneOk = z && (!z.requires || (z.requires === 'champion' ? s.champion : !!s.badges[z.requires]));
+    if (!zoneOk) s.zone = 'route1';
 
-    // ---- Pokédex ----
+    // ---- Pokédex (ahora con 151 entradas) ----
     const dex = { seen: {}, caught: {}, shiny: {}, alpha: {} };
     for (const kind of Object.keys(dex)) {
       const src = raw.pokedex && raw.pokedex[kind];
@@ -541,9 +604,11 @@ const Save = {
     out.uid = typeof m.uid === 'string' && m.uid ? m.uid : def.uid;
     out.ivs = { ...def.ivs };
     out.evs = { ...def.evs };
+    out.vitamins = { ...def.vitamins };
     for (const k of Mon.STAT_KEYS) {
       if (m.ivs && Number.isFinite(+m.ivs[k])) out.ivs[k] = clamp(+m.ivs[k], 0, 15);
       if (m.evs && Number.isFinite(+m.evs[k])) out.evs[k] = clamp(+m.evs[k], 0, 65535);
+      if (m.vitamins && Number.isFinite(+m.vitamins[k])) out.vitamins[k] = clamp(Math.floor(+m.vitamins[k]), 0, C.vitaminMax);
     }
     const moves = (Array.isArray(m.moves) ? m.moves : [])
       .filter((x) => x && DATA.MOVES[x.id] && x.id !== 'struggle')
@@ -557,17 +622,25 @@ const Save = {
     out.metZone = typeof m.metZone === 'string' ? m.metZone : null;
     out.metLevel = clamp(parseInt(m.metLevel, 10) || lvl, 1, C.maxLevel);
     out.caughtBall = DATA.ITEMS[m.caughtBall] ? m.caughtBall : null;
-    // Variantes y Renacimiento: siempre presentes
     out.isShiny = !!m.isShiny;
     out.isAlpha = !!m.isAlpha;
     out.rebirths = Math.max(0, parseInt(m.rebirths, 10) || 0);
-    out.inheritedMove = DATA.MOVES[m.inheritedMove] && m.inheritedMove !== 'struggle' ? m.inheritedMove : null;
+    // Movimientos heredados: la Fase 3 guardaba uno solo en "inheritedMove"
+    let inh = Array.isArray(m.inheritedMoves) ? m.inheritedMoves.slice() : [];
+    if (!inh.length && m.inheritedMove) inh = [m.inheritedMove];
+    inh = inh.filter((id, i, a) => DATA.MOVES[id] && id !== 'struggle' && a.indexOf(id) === i).slice(0, C.inheritSlotsMax);
+    out.inheritedMoves = inh;
+    out.inheritSlots = clamp(Math.max(parseInt(m.inheritSlots, 10) || 1, inh.length), 1, C.inheritSlotsMax);
+    out.inheritedMove = inh[0] || null;
+    out.heldItem = DATA.ITEMS[m.heldItem] && DATA.ITEMS[m.heldItem].kind === 'held' ? m.heldItem : null;
+    out.talent = DATA.TALENTS[m.talent] ? m.talent : null;
+    delete out.raidBoss;
     Mon.calcStats(out);
     const minExp = Mon.expFor(out, lvl);
     const maxExp = lvl < C.maxLevel ? Mon.expFor(out, lvl + 1) - 1 : minExp;
     out.exp = clamp(Number.isFinite(+m.exp) ? +m.exp : minExp, minExp, maxExp);
     out.hp = Number.isFinite(+m.hp) ? clamp(Math.round(+m.hp), 0, out.stats.hp) : out.stats.hp;
-    if (!DATA.STATUS[out.status]) { out.status = null; out.statusTurns = 0; }
+    if (!DATA.STATUS[out.status] || out.status === 'tox') { out.status = out.status === 'tox' ? 'psn' : null; }
     out.statusTurns = Math.max(0, parseInt(out.statusTurns, 10) || 0);
     if (out.status === 'slp' && out.statusTurns <= 0) out.statusTurns = 1;
     if (out.hp <= 0) { out.status = null; out.statusTurns = 0; }
@@ -578,7 +651,6 @@ const Save = {
     try {
       const raw = localStorage.getItem(SAVE_KEY);
       const s = this.normalize(raw ? JSON.parse(raw) : null);
-      // Nunca empezar con todo el equipo debilitado
       if (s.party.length && !s.party.some((m) => m.hp > 0)) s.party.forEach((m) => Mon.healFull(m));
       return s;
     } catch (e) {
@@ -610,7 +682,7 @@ const Save = {
     try {
       obj = JSON.parse(decodeURIComponent(escape(atob(t.replace(/\s+/g, '')))));
     } catch (e) {
-      obj = JSON.parse(t); // también se acepta JSON plano
+      obj = JSON.parse(t);
     }
     const s = this.normalize(obj);
     if (!s.party.length) throw new Error('sin Pokémon');
@@ -670,6 +742,10 @@ const Modal = {
       title, html,
       buttons: [{ label: yes, value: true, cls: 'primary' }, { label: no, value: false, cls: 'ghost' }]
     });
+  },
+
+  info(title, html, ok = 'Entendido') {
+    return this.open({ title, html, buttons: [{ label: ok, value: true, cls: 'primary' }] });
   }
 };
 
@@ -685,28 +761,33 @@ const UI = {
   init() {
     const ids = ['arena', 'foeInfo', 'foeName', 'foeLv', 'foeTypes', 'foeStatus', 'foeTeam', 'foeHpFill', 'foeSpot', 'foeSprite',
       'plSpot', 'plSprite', 'plInfo', 'plName', 'plStars', 'plLv', 'plTypes', 'plStatus', 'plHpFill', 'plHpText',
-      'plExpFill', 'idleHint', 'gymCta', 'fxLayer', 'flash', 'logPrev', 'logCur', 'moves', 'btnMain', 'btnBag', 'btnTeam',
-      'btnHeal', 'btnShop', 'btnRebirth', 'btnMap', 'btnDex', 'btnSpeed', 'btnMute', 'btnSettings', 'zoneName', 'zoneLevels',
-      'medals', 'money', 'starter', 'starterList', 'evo', 'evoImg', 'evoText', 'evoBtn', 'reb', 'rebStage', 'rebText', 'rebBtn'];
+      'plExpFill', 'idleHint', 'idleText', 'ctas', 'fxLayer', 'flash', 'logPrev', 'logCur', 'moves', 'btnMain', 'btnBag', 'btnTeam',
+      'btnHeal', 'btnShop', 'btnRebirth', 'btnMap', 'btnCity', 'btnDex', 'btnSpeed', 'btnMute', 'btnSettings', 'zoneName', 'zoneLevels',
+      'medals', 'money', 'strip', 'starter', 'starterList', 'evo', 'evoImg', 'evoText', 'evoBtn', 'reb', 'rebStage', 'rebText', 'rebBtn'];
     for (const id of ids) this.els[id] = document.getElementById(id);
 
-    // Botones de movimiento (se crean una vez y se actualizan)
     for (let i = 0; i < 4; i++) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'move-btn';
-      b.innerHTML = '<span class="mv-name">—</span><span class="mv-meta"><span class="mv-type"></span><span class="mv-pp"></span></span>' +
-        '<span class="mv-eff" hidden></span>';
+      b.innerHTML = '<span class="mv-name">—</span><span class="mv-meta"><span class="mv-type"></span><span class="mv-pp num"></span></span>' +
+        '<span class="mv-eff num" hidden></span>';
       b.addEventListener('click', () => Game.onMove(i));
       this.els.moves.appendChild(b);
       this.moveBtns.push(b);
     }
 
-    // Si un sprite no carga, se oculta en lugar de mostrar el icono roto
     for (const img of [this.els.foeSprite, this.els.plSprite]) {
       img.addEventListener('error', () => img.classList.add('broken'));
       img.addEventListener('load', () => img.classList.remove('broken'));
     }
+
+    // Botones de la zona (gimnasio, Liga, pisos de la Cueva…) con delegación
+    this.els.ctas.addEventListener('click', (ev) => {
+      const b = ev.target.closest('button[data-act]');
+      if (!b || b.disabled) return;
+      Game.onCta(b.dataset.act);
+    });
   },
 
   /* ---------- Helpers ---------- */
@@ -724,39 +805,85 @@ const UI = {
     const s = DATA.STATUS[m.status];
     return `<span class="status-tag" style="--sc:${s.color}">${s.short}</span>`;
   },
+  /* Icono de objeto: sprite de PokéAPI con emoji de respaldo */
+  itemIcon(id, cls = '') {
+    const it = DATA.ITEMS[id];
+    return `<span class="item-ico ${cls}"><img src="${itemSprite(id)}" alt="" draggable="false" loading="lazy" ` +
+      'onerror="this.parentNode.classList.add(\'noimg\')">' + `<i>${it.icon || '•'}</i></span>`;
+  },
+  talentBadge(m) {
+    if (!m.talent) return '';
+    const t = DATA.TALENTS[m.talent];
+    return `<span class="talent-badge" title="${esc(t.desc)}">${t.icon} ${esc(t.name)}</span>`;
+  },
+  heldBadge(m) {
+    if (!m.heldItem) return '';
+    return `<span class="held-badge" title="${esc(DATA.ITEMS[m.heldItem].name)}">${this.itemIcon(m.heldItem, 'xs')}</span>`;
+  },
   sprite(side) { return side === 'player' ? this.els.plSprite : this.els.foeSprite; },
   setSrc(img, url) { if (img.dataset.src !== url) { img.dataset.src = url; img.src = url; } },
 
-  /* Medalla dibujada en SVG */
+  /* Medalla dibujada en SVG (8 formas) */
   medalSvg(badgeId, owned, size = 16) {
     const b = DATA.BADGES[badgeId];
     const fill = owned ? b.color : '#232b3a';
     const line = owned ? '#0b0e14' : '#3a4458';
     const inner = owned ? 'rgba(255,255,255,.75)' : '#2d3647';
-    let shape = '';
-    if (b.shape === 'octagon') {
-      shape = `<polygon points="5,1 11,1 15,5 15,11 11,15 5,15 1,11 1,5" fill="${fill}" stroke="${line}" stroke-width="1.2"/>` +
-              `<rect x="5.5" y="5.5" width="5" height="5" fill="${inner}"/>`;
-    } else if (b.shape === 'drop') {
-      shape = `<path d="M8 1 C11.5 5.5 14 8.4 14 10.6 A6 4.9 0 0 1 2 10.6 C2 8.4 4.5 5.5 8 1 Z" fill="${fill}" stroke="${line}" stroke-width="1.2"/>` +
-              `<ellipse cx="6.2" cy="10.2" rx="1.5" ry="2" fill="${inner}"/>`;
-    } else {
+    const star = (n, r1, r2) => {
       const pts = [];
-      for (let i = 0; i < 16; i++) {
-        const r = i % 2 === 0 ? 7.2 : 4.3;
-        const a = (i / 16) * Math.PI * 2 - Math.PI / 2;
+      for (let i = 0; i < n * 2; i++) {
+        const r = i % 2 === 0 ? r1 : r2;
+        const a = (i / (n * 2)) * Math.PI * 2 - Math.PI / 2;
         pts.push(`${(8 + Math.cos(a) * r).toFixed(2)},${(8 + Math.sin(a) * r).toFixed(2)}`);
       }
-      shape = `<polygon points="${pts.join(' ')}" fill="${fill}" stroke="${line}" stroke-width="1"/>` +
-              `<circle cx="8" cy="8" r="2.4" fill="${inner}"/>`;
+      return pts.join(' ');
+    };
+    let shape = '';
+    switch (b.shape) {
+      case 'octagon':
+        shape = `<polygon points="5,1 11,1 15,5 15,11 11,15 5,15 1,11 1,5" fill="${fill}" stroke="${line}" stroke-width="1.2"/>` +
+                `<rect x="5.5" y="5.5" width="5" height="5" fill="${inner}"/>`;
+        break;
+      case 'drop':
+        shape = `<path d="M8 1 C11.5 5.5 14 8.4 14 10.6 A6 4.9 0 0 1 2 10.6 C2 8.4 4.5 5.5 8 1 Z" fill="${fill}" stroke="${line}" stroke-width="1.2"/>` +
+                `<ellipse cx="6.2" cy="10.2" rx="1.5" ry="2" fill="${inner}"/>`;
+        break;
+      case 'flower':
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2;
+          shape += `<circle cx="${(8 + Math.cos(a) * 4.2).toFixed(2)}" cy="${(8 + Math.sin(a) * 4.2).toFixed(2)}" r="3.1" fill="${fill}" stroke="${line}" stroke-width="0.9"/>`;
+        }
+        shape += `<circle cx="8" cy="8" r="2.6" fill="${owned ? '#ffe680' : inner}" stroke="${line}" stroke-width="0.8"/>`;
+        break;
+      case 'heart':
+        shape = `<path d="M8 14.5 C3 10.8 1.2 8.2 1.2 5.6 A3.4 3.4 0 0 1 8 4.3 A3.4 3.4 0 0 1 14.8 5.6 C14.8 8.2 13 10.8 8 14.5 Z" fill="${fill}" stroke="${line}" stroke-width="1.1"/>` +
+                `<ellipse cx="5.2" cy="6" rx="1.3" ry="1.6" fill="${inner}"/>`;
+        break;
+      case 'ring':
+        shape = `<circle cx="8" cy="8" r="6.6" fill="${fill}" stroke="${line}" stroke-width="1.1"/>` +
+                `<circle cx="8" cy="8" r="3.4" fill="${owned ? '#0b0e14' : '#1b2230'}" stroke="${line}" stroke-width="0.9"/>` +
+                `<circle cx="8" cy="8" r="1.3" fill="${inner}"/>`;
+        break;
+      case 'flame':
+        shape = `<path d="M8 1 C10 4 13.5 6 13.5 10 A5.5 5.2 0 0 1 2.5 10 C2.5 7.5 4 6 5 4.5 C5.4 6.5 6.4 7 7 7 C6.6 5 7 3 8 1 Z" fill="${fill}" stroke="${line}" stroke-width="1.1"/>` +
+                `<path d="M8 8.2 C9.2 9.6 10.4 10.4 10.4 11.8 A2.4 2.2 0 0 1 5.6 11.8 C5.6 10.4 6.8 9.6 8 8.2 Z" fill="${owned ? '#ffe680' : inner}"/>`;
+        break;
+      case 'leaf':
+        shape = `<path d="M8 1 C13 4 14.5 8 13 11.5 C11.5 14.5 9 15 8 15 C7 15 4.5 14.5 3 11.5 C1.5 8 3 4 8 1 Z" fill="${fill}" stroke="${line}" stroke-width="1.1"/>` +
+                `<path d="M8 3 L8 14 M8 7 L5.4 5.6 M8 7 L10.6 5.6 M8 10 L5 8.6 M8 10 L11 8.6" stroke="${inner}" stroke-width="0.9" fill="none"/>`;
+        break;
+      default:
+        shape = `<polygon points="${star(8, 7.2, 4.3)}" fill="${fill}" stroke="${line}" stroke-width="1"/>` +
+                `<circle cx="8" cy="8" r="2.4" fill="${inner}"/>`;
     }
     return `<svg class="medal-svg ${owned ? 'owned' : ''}" viewBox="0 0 16 16" width="${size}" height="${size}" aria-hidden="true">${shape}</svg>`;
   },
 
-  /* Huevo pixel-art con 3 grietas ocultas */
-  eggSvg() {
+  /* Huevo pixel-art con 3 grietas ocultas (color de las manchas configurable) */
+  eggSvg(spotColor = '#6cbf5a', spotDark = '#4f9c42') {
     const W = 16, H = 20, cx = 8, cy = 11;
     let rects = '';
+    const spot = [[9, 5], [10, 5], [9, 6], [5, 10], [6, 10], [5, 11], [6, 11], [10, 13], [11, 13], [10, 14], [7, 16], [8, 16]];
     for (let y = 0; y < H; y++) {
       for (let x = 0; x < W; x++) {
         const dy = (y + 0.5 - cy) / (y + 0.5 < cy ? 9.6 : 8.6);
@@ -768,8 +895,7 @@ const UI = {
         if (d > 0.78) c = '#2a2320';
         else if (x >= 11 || (x >= 10 && y >= 14)) c = '#ddd0ae';
         else if ((x === 5 && y === 4) || (x === 4 && y === 5) || (x === 5 && y === 5)) c = '#ffffff';
-        const spot = [[9, 5], [10, 5], [9, 6], [5, 10], [6, 10], [5, 11], [6, 11], [10, 13], [11, 13], [10, 14], [7, 16], [8, 16]];
-        if (c !== '#2a2320' && spot.some(([sx, sy]) => sx === x && sy === y)) c = x >= 10 ? '#4f9c42' : '#6cbf5a';
+        if (c !== '#2a2320' && spot.some(([sx, sy]) => sx === x && sy === y)) c = x >= 10 ? spotDark : spotColor;
         rects += `<rect x="${x}" y="${y}" width="1.02" height="1.02" fill="${c}"/>`;
       }
     }
@@ -783,13 +909,12 @@ const UI = {
 
   async play(el, cls, ms) {
     el.classList.remove(cls);
-    void el.offsetWidth; // reinicia la animación CSS
+    void el.offsetWidth;
     el.classList.add(cls);
     await wait(ms);
     el.classList.remove(cls);
   },
 
-  /* Animación con Web Animations API, escalada por la velocidad */
   async tween(el, frames, ms, easing = 'ease-out') {
     const last = frames[frames.length - 1];
     const apply = () => { for (const k of Object.keys(last)) if (k !== 'offset') el.style[k] = last[k]; };
@@ -800,7 +925,6 @@ const UI = {
     a.cancel();
   },
 
-  /* Posición de un sprite relativa a la arena */
   spriteBox(side) {
     const ar = this.els.arena.getBoundingClientRect();
     const r = this.sprite(side).getBoundingClientRect();
@@ -831,34 +955,84 @@ const UI = {
   applyZone() {
     const id = State.save.zone;
     const z = DATA.ZONES[id];
-    if (!State.battle) this.setArenaTheme(z.theme);
-    this.els.zoneName.textContent = z.name;
-    this.els.zoneLevels.textContent = z.levels;
+    if (!State.battle) this.setArenaTheme(State.league ? DATA.LEAGUE.theme : z.theme);
+    this.els.zoneName.textContent = State.league ? DATA.LEAGUE.name : z.name;
+    this.els.zoneLevels.textContent = State.league ? DATA.LEAGUE.place : (z.cave ? `Piso ${State.save.cave.floor} · ${Cave.levelsLabel()}` : z.levels);
     this.renderMedals();
-    this.renderGymCta();
+    this.renderCtas();
+    this.renderStrip();
   },
 
+  /* Medallas compactas: número + las conseguidas */
   renderMedals() {
-    this.els.medals.innerHTML = Object.keys(DATA.BADGES)
-      .map((id) => this.medalSvg(id, !!State.save.badges[id], 13)).join('');
-    this.els.medals.title = Object.keys(DATA.BADGES)
-      .map((id) => `${DATA.BADGES[id].name}: ${State.save.badges[id] ? 'conseguida' : 'pendiente'}`).join(' · ');
+    const ids = Object.keys(DATA.BADGES);
+    const owned = ids.filter((id) => State.save.badges[id]);
+    const last = owned.length ? owned[owned.length - 1] : ids[0];
+    this.els.medals.innerHTML = this.medalSvg(last, owned.length > 0, 13) +
+      `<b class="num">${owned.length}/${ids.length}</b>` + (State.save.champion ? '<b class="champ" title="Campeón de la Liga">👑</b>' : '');
+    this.els.medals.title = ids.map((id) => `${DATA.BADGES[id].name}: ${State.save.badges[id] ? 'conseguida' : 'pendiente'}`).join(' · ');
   },
 
-  /* Botón para retar al Líder de la zona actual */
-  renderGymCta() {
-    const z = DATA.ZONES[State.save.zone];
-    const btn = this.els.gymCta;
-    if (!z.gym) { btn.hidden = true; return; }
-    const g = DATA.GYMS[z.gym];
-    const unlocked = Gym.unlocked(z.gym);
-    const won = !!State.save.badges[g.badge];
-    btn.hidden = false;
-    btn.disabled = !unlocked || State.busy || !!State.battle;
-    btn.classList.toggle('won', won);
-    btn.innerHTML = unlocked
-      ? `${this.medalSvg(g.badge, won, 16)}<span>${won ? 'Revancha con' : 'Retar a'} ${esc(g.leader)}</span>`
-      : `🔒 <span>${esc(g.leader)} · requiere ${esc(DATA.BADGES[g.requires].name)}</span>`;
+  /* Botones contextuales de la zona en la arena (sin combate) */
+  renderCtas() {
+    const el = this.els.ctas;
+    const s = State.save;
+    const z = DATA.ZONES[s.zone];
+    const off = State.busy || !!State.battle;
+    let html = '';
+    let text = 'Pulsa <b>BUSCAR</b> para<br>explorar la zona';
+
+    if (State.league) {
+      const L = State.league;
+      const next = DATA.LEAGUE.members[L.idx];
+      text = `<b>${esc(DATA.LEAGUE.name.toUpperCase())}</b>`;
+      html = `<div class="league-steps">${DATA.LEAGUE.members.map((m, i) =>
+        `<i class="${i < L.idx ? 'done' : i === L.idx ? 'cur' : ''}" style="--gc:${DATA.TYPES[m.type].color}">${i < L.idx ? '✓' : i + 1}</i>`).join('')}</div>` +
+        `<p class="cta-note">Siguiente: <b>${esc(next.name)}</b> · sin Centro</p>` +
+        `<button class="gym-cta ghost" data-act="leagueQuit" type="button" ${off ? 'disabled' : ''}>🏳 Retirarse</button>`;
+    } else {
+      if (z.gym) {
+        const g = DATA.GYMS[z.gym];
+        const unlocked = Gym.unlocked(z.gym);
+        const won = !!s.badges[g.badge];
+        html += `<button class="gym-cta ${won ? 'won' : ''}" data-act="gym" type="button" ${!unlocked || off ? 'disabled' : ''}>` +
+          (unlocked ? `${this.medalSvg(g.badge, won, 18)}<span>${won ? 'Revancha con' : 'Retar a'} ${esc(g.leader)}</span>`
+                    : `🔒 <span>${esc(g.leader)} · requiere ${esc(DATA.BADGES[g.requires].name)}</span>`) + '</button>';
+      }
+      if (z.league) {
+        const ok = League.unlocked();
+        html += `<button class="gym-cta league-cta ${s.champion ? 'won' : ''}" data-act="league" type="button" ${!ok || off ? 'disabled' : ''}>` +
+          (ok ? `🏆 <span>${s.champion ? 'Revancha en la' : 'Entrar en la'} Liga Pokémon</span>`
+              : `🔒 <span>Liga · requiere ${esc(DATA.BADGES[DATA.LEAGUE.requires].name)}</span>`) + '</button>';
+      }
+      if (z.cave) {
+        const c = s.cave;
+        const wins = c.wins[c.floor] || 0;
+        text = `<b>PISO ${c.floor}</b> · ${Cave.levelsLabel()}<br>Botín x${Cave.lootMult().toFixed(1)}`;
+        html += '<div class="floor-sel">' +
+          `<button class="floor-btn" data-act="floorDown" type="button" ${c.floor <= 1 || off ? 'disabled' : ''} aria-label="Piso anterior">◀</button>` +
+          `<span class="floor-num num">Piso ${c.floor}<small>${c.floor < c.maxFloor ? 'superado' : `${Math.min(wins, C.caveWinsToUnlock)}/${C.caveWinsToUnlock} para bajar`}</small></span>` +
+          `<button class="floor-btn" data-act="floorUp" type="button" ${c.floor >= c.maxFloor || off ? 'disabled' : ''} aria-label="Piso siguiente">▶</button>` +
+          '</div>';
+      }
+    }
+    this.els.idleText.innerHTML = text;
+    this.els.idleHint.classList.toggle('compact', !!State.league || !!z.cave);
+    el.innerHTML = html;
+    el.hidden = !html;
+  },
+
+  /* Barra fina con cebos activos, Liga y Cueva */
+  renderStrip() {
+    const s = State.save;
+    const chips = [];
+    const L = s.lures;
+    if (L.rare > 0)  chips.push(`<span class="strip-chip rare" title="Incienso Raro: solo raros">🌟 Raro <b class="num">${L.rare}</b></span>`);
+    if (L.alpha > 0) chips.push(`<span class="strip-chip alpha" title="Cebo Alfa: salvajes Alfa">🔴 Alfa <b class="num">${L.alpha}</b></span>`);
+    if (L.shiny > 0) chips.push(`<span class="strip-chip shiny" title="Incienso Shiny: x${C.shinyIncenseMult} Shiny">✦ Shiny <b class="num">${L.shiny}</b></span>`);
+    if (State.league) chips.push(`<span class="strip-chip league">🏆 Liga <b class="num">${State.league.idx + 1}/${DATA.LEAGUE.members.length}</b></span>`);
+    this.els.strip.innerHTML = chips.join('');
+    this.els.strip.hidden = !chips.length;
   },
 
   renderMoney() {
@@ -935,29 +1109,34 @@ const UI = {
     }
   },
 
-  /* Tamaño mayor y aura para Alfa, destello para Shiny, halo dorado con estrellas */
-  applyVariantLook(side, m) {
+  applyVariantLook(side, m, boss = false) {
     const img = this.sprite(side);
     const wrap = img.parentElement;
     img.classList.toggle('alpha', !!m.isAlpha);
+    img.classList.toggle('raid-boss', boss);
     wrap.classList.toggle('alpha-aura', !!m.isAlpha);
     wrap.classList.toggle('shiny-glint', !!m.isShiny);
     wrap.classList.toggle('starred', (m.rebirths || 0) > 0 && !m.isAlpha);
   },
 
+  /* Especie que se ve en pantalla (Transformación cambia el aspecto) */
+  shownSpecies(f, m) { return f && f.tf ? f.tf.speciesId : m.speciesId; },
+  shownTypes(f, m) { return f && f.tf ? f.tf.types : Mon.sp(m).types; },
+
   renderPlayer(opts = {}) {
     const m = Team.displayed();
     if (!m) return;
-    const sp = Mon.sp(m);
+    const B = State.battle;
+    const f = B && B.player.mon === m ? B.player : null;
     this.els.plName.textContent = Mon.name(m);
     this.els.plLv.textContent = 'Nv' + m.level;
     this.els.plStars.textContent = '★' + m.rebirths;
     this.els.plStars.classList.toggle('has', m.rebirths > 0);
-    this.els.plTypes.innerHTML = sp.types.map((t) => this.typeBadge(t)).join('') + this.variantBadges(m);
+    this.els.plTypes.innerHTML = this.shownTypes(f, m).map((t) => this.typeBadge(t)).join('') + this.variantBadges(m) + this.heldBadge(m);
     this.renderStatus(this.els.plStatus, m.status);
     this.setHp('player', m.hp, m.stats.hp);
     if (!opts.keepExp) this.setExp(this.expFrac(m));
-    this.setSrc(this.els.plSprite, Mon.sprite(m, true));
+    this.setSrc(this.els.plSprite, Mon.spriteUrl(this.shownSpecies(f, m), true, m.isShiny));
     this.applyVariantLook('player', m);
   },
 
@@ -965,17 +1144,17 @@ const UI = {
     const B = State.battle;
     if (!B) return;
     const m = B.foe.mon;
-    const sp = Mon.sp(m);
     this.els.foeName.textContent = Mon.name(m);
     this.els.foeLv.textContent = 'Nv' + m.level;
-    this.els.foeTypes.innerHTML = sp.types.map((t) => this.typeBadge(t)).join('') + this.variantBadges(m);
+    this.els.foeTypes.innerHTML = this.shownTypes(B.foe, m).map((t) => this.typeBadge(t)).join('') + this.variantBadges(m) +
+      (B.raid ? '<span class="var-badge boss">JEFE</span>' : '');
     this.renderStatus(this.els.foeStatus, m.status);
     this.setHp('foe', m.hp, m.stats.hp);
-    this.setSrc(this.els.foeSprite, Mon.sprite(m, false));
-    this.applyVariantLook('foe', m);
-    // Pokémon restantes del Líder
+    this.setSrc(this.els.foeSprite, Mon.spriteUrl(this.shownSpecies(B.foe, m), false, m.isShiny));
+    this.applyVariantLook('foe', m, !!B.raid);
+    this.els.foeInfo.classList.toggle('boss', !!B.raid);
     const team = this.els.foeTeam;
-    if (B.trainer) {
+    if (B.trainer && B.trainer.team.length > 1) {
       team.hidden = false;
       team.innerHTML = B.trainer.team.map((t, i) =>
         `<i class="${t.hp <= 0 ? 'out' : ''} ${i === B.trainer.idx ? 'cur' : ''}"></i>`).join('');
@@ -992,14 +1171,14 @@ const UI = {
     if (!m) return;
     const B = State.battle;
     const inBattle = !!B && !B.over;
-    const allOut = m.moves.length > 0 && m.moves.every((s) => s.pp <= 0);
+    const f = inBattle && B.player.mon === m ? B.player : null;
+    const moves = f ? Battle.movesOf(f) : m.moves;
+    const allOut = moves.length > 0 && moves.every((s) => s.pp <= 0);
     this.els.moves.classList.toggle('idle', !inBattle);
-
-    // Tipos del rival actual (solo con combate activo)
-    const foeTypes = inBattle ? Mon.sp(B.foe.mon).types : null;
+    const foeTypes = inBattle ? Battle.typesOf(B.foe) : null;
 
     this.moveBtns.forEach((btn, i) => {
-      const slot = m.moves[i];
+      const slot = moves[i];
       const name = $('.mv-name', btn), type = $('.mv-type', btn), pp = $('.mv-pp', btn);
       const effEl = $('.mv-eff', btn);
       btn.classList.remove('empty', 'inherited');
@@ -1015,25 +1194,23 @@ const UI = {
         return;
       }
       let mv = DATA.MOVES[slot.id];
-      let ppText = `${slot.pp}/${mv.pp}`;
+      const maxPP = f && f.tf ? 5 : mv.pp;
+      let ppText = `${slot.pp}/${maxPP}`;
       if (allOut && inBattle && i === 0) { mv = DATA.MOVES.struggle; ppText = '∞'; }
       const color = DATA.TYPES[mv.type].color;
       btn.style.setProperty('--tc', color);
       btn.style.setProperty('--tt', textOn(color));
-      btn.classList.toggle('inherited', slot.id === m.inheritedMove);
+      btn.classList.toggle('inherited', !(f && f.tf) && Mon.isInherited(m, slot.id));
       name.textContent = mv.name;
       type.textContent = DATA.TYPES[mv.type].name;
       pp.textContent = 'PP ' + ppText;
       pp.classList.toggle('out', slot.pp <= 0 && !(allOut && i === 0));
-      pp.classList.toggle('low', slot.pp > 0 && slot.pp <= Math.ceil(mv.pp / 4));
+      pp.classList.toggle('low', slot.pp > 0 && slot.pp <= Math.ceil(maxPP / 4));
       btn.disabled = !inBattle || State.busy || (allOut ? i !== 0 : slot.pp <= 0);
-
-      // Indicador de efectividad: solo movimientos ofensivos y con rival en pantalla
       if (foeTypes && mv.power > 0) this.setEffBadge(btn, effEl, Battle.typeEff(mv.type, foeTypes));
     });
   },
 
-  /* Etiqueta x4 / x2 / x0.5 / x0.25 / x0 (x1 y null = sin etiqueta) */
   setEffBadge(btn, el, mult) {
     el.classList.remove('super', 'weak', 'immune');
     if (mult === null || mult === 1) {
@@ -1058,23 +1235,30 @@ const UI = {
   refresh() {
     const B = State.battle;
     const inBattle = !!B && !B.over;
-    const trainerBattle = inBattle && !!B.trainer;
+    const noFlee = inBattle && (!!B.trainer || !!B.raid);
     const busy = State.busy;
     const has = Team.hasTeam();
+    const L = State.league;
     const main = this.els.btnMain;
-    main.textContent = trainerBattle ? '🏟 SIN HUIDA' : (inBattle ? '🏃 HUIR' : '⚔ BUSCAR');
+    if (noFlee) main.textContent = B.raid ? '💀 SIN HUIDA' : '🏟 SIN HUIDA';
+    else if (inBattle) main.textContent = '🏃 HUIR';
+    else if (L) main.textContent = `⚔ VS ${DATA.LEAGUE.members[L.idx].name.toUpperCase()}`;
+    else main.textContent = '⚔ BUSCAR';
     main.classList.toggle('run', inBattle);
+    main.classList.toggle('league', !inBattle && !!L);
     main.classList.toggle('pulse', !inBattle && !busy);
-    main.disabled = busy || !has || trainerBattle;
+    main.disabled = busy || !has || noFlee;
     this.els.btnBag.disabled = busy || !has;
     this.els.btnTeam.disabled = busy || !has;
     $('span', this.els.btnTeam).textContent = inBattle ? 'CAMBIAR' : 'EQUIPO';
-    for (const b of [this.els.btnHeal, this.els.btnShop, this.els.btnRebirth, this.els.btnMap, this.els.btnDex]) {
-      b.disabled = busy || inBattle || !has;
+    for (const b of [this.els.btnHeal, this.els.btnShop, this.els.btnRebirth, this.els.btnMap, this.els.btnCity]) {
+      b.disabled = busy || inBattle || !has || !!L;
     }
-    this.els.btnRebirth.classList.toggle('ready', has && !inBattle && [...State.save.party, ...State.save.box].some((m) => Mon.canRebirth(m)));
+    this.els.btnDex.disabled = busy || inBattle || !has;
+    this.els.btnRebirth.classList.toggle('ready', has && !inBattle && !L && Team.all().some((m) => Mon.canRebirth(m)));
     this.els.btnSettings.disabled = busy;
-    this.renderGymCta();
+    this.renderCtas();
+    this.renderStrip();
     this.renderMoney();
     this.renderMoves();
   },
@@ -1089,7 +1273,6 @@ const UI = {
     void cur.offsetWidth;
     cur.classList.add('pop');
   },
-  /* Si un mensaje no cabe en la caja, reduce la letra hasta que quepa entero */
   fitLog() {
     const cur = this.els.logCur, box = this.els.logCur.parentElement;
     cur.style.fontSize = '';
@@ -1097,19 +1280,17 @@ const UI = {
     const cs = getComputedStyle(box);
     const avail = box.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
     let size = parseFloat(getComputedStyle(cur).fontSize);
-    while (cur.scrollHeight > avail + 1 && size > 11) {
+    while (cur.scrollHeight > avail + 1 && size > 15) {
       size -= 1;
       cur.style.fontSize = size + 'px';
-      cur.style.lineHeight = Math.round(size * 1.3) + 'px';
+      cur.style.lineHeight = Math.round(size * 1.12) + 'px';
     }
   },
   async say(text, hold) {
     this.setLog(text);
     await wait(hold !== undefined ? hold : 430 + Math.min(text.length * 13, 520));
   },
-  note(text) {
-    this.setLog(text);
-  },
+  note(text) { this.setLog(text); },
 
   /* ---------- Efectos ---------- */
   floatAt(x, y, text, cls = '') {
@@ -1150,7 +1331,6 @@ const UI = {
     this.burstAt(b.x, b.top + b.h * 0.55, color, n);
   },
 
-  /* Destellos de Shiny alrededor del sprite */
   sparkle(side, waves = 3) {
     for (let w = 0; w < waves; w++) {
       setTimeout(() => {
@@ -1161,7 +1341,7 @@ const UI = {
           s.textContent = Math.random() < 0.5 ? '✦' : '✧';
           s.style.left = (b.x + (Math.random() - 0.5) * b.w * 0.8) + 'px';
           s.style.top = (b.top + b.h * 0.2 + Math.random() * b.h * 0.6) + 'px';
-          s.style.fontSize = rand(12, 24) + 'px';
+          s.style.fontSize = rand(14, 28) + 'px';
           s.style.animationDelay = (Math.random() * 0.25) + 's';
           this.els.fxLayer.appendChild(s);
           s.addEventListener('animationend', () => s.remove(), { once: true });
@@ -1181,6 +1361,7 @@ const UI = {
   statAnim(side, up) { return this.play(this.sprite(side), up ? 'stat-up' : 'stat-down', 520); },
   chargeAnim(side) { return this.play(this.sprite(side), 'charging', 520); },
   confuseAnim(side) { return this.play(this.sprite(side), 'dizzy', 600); },
+  freezeAnim(side) { return this.play(this.sprite(side), 'frozen', 600); },
 
   async faint(side) {
     const img = this.sprite(side);
@@ -1217,7 +1398,7 @@ const UI = {
     this.els.foeInfo.hidden = false;
     this.els.foeSpot.hidden = false;
     this.els.plSprite.classList.remove('fainted', 'withdrawn');
-    this.renderPlayer();   // siempre muestra al Pokémon que sale a combatir
+    this.renderPlayer();
     this.renderFoe();
     this.refresh();
   },
@@ -1230,8 +1411,9 @@ const UI = {
     this.els.foeSpot.hidden = true;
     this.els.foeSpot.classList.remove('gone');
     this.els.foeInfo.hidden = true;
+    this.els.foeInfo.classList.remove('boss');
     this.els.foeTeam.hidden = true;
-    this.els.foeSprite.classList.remove('fainted', 'absorbed', 'breakout');
+    this.els.foeSprite.classList.remove('fainted', 'absorbed', 'breakout', 'raid-boss');
     $$('.ball-fx, .gym-banner', this.els.arena).forEach((b) => b.remove());
     this.els.idleHint.hidden = false;
     this.applyZone();
@@ -1242,20 +1424,20 @@ const UI = {
     if (needEnter) await this.playerEnter();
   },
 
-  /* Cartel de presentación del Líder */
-  async gymBanner(g) {
+  /* Cartel de presentación (Líder, Alto Mando, Campeón o Jefe de incursión) */
+  async trainerBanner(o) {
     const el = document.createElement('div');
-    el.className = 'gym-banner';
-    el.style.setProperty('--gc', DATA.TYPES[g.type].color);
+    el.className = 'gym-banner' + (o.cls ? ' ' + o.cls : '');
+    el.style.setProperty('--gc', o.color);
     el.innerHTML =
-      `<div class="gb-medal">${this.medalSvg(g.badge, true, 40)}</div>` +
+      `<div class="gb-medal">${o.icon}</div>` +
       '<div class="gb-text">' +
-        `<span class="gb-kicker">LÍDER DE GIMNASIO · ${esc(g.city.toUpperCase())}</span>` +
-        `<b>${esc(g.leader.toUpperCase())}</b>` +
-        `<span class="gb-type">Especialista en tipo ${esc(DATA.TYPES[g.type].name)}</span>` +
+        `<span class="gb-kicker">${esc(o.kicker)}</span>` +
+        `<b>${esc(o.name)}</b>` +
+        `<span class="gb-type">${esc(o.sub)}</span>` +
       '</div>';
     this.els.arena.appendChild(el);
-    const k = Math.min(speed(), 2);   // el cartel nunca pasa demasiado rápido
+    const k = Math.min(speed(), 2);
     await sleep(2100 / k);
     el.classList.add('out');
     await sleep(380 / k);
@@ -1279,7 +1461,7 @@ const UI = {
     const pow = Battle.powerLabel(mv);
     const acc = mv.acc === null ? '—' : mv.acc;
     return `<div class="move-card">${this.typeBadge(mv.type)}<b>${esc(mv.name)}</b>` +
-      `<span class="mc-stats">POT ${pow} · PRE ${acc}<br>PP ${mv.pp}</span></div>`;
+      `<span class="mc-stats num">POT ${pow} · PRE ${acc}<br>PP ${mv.pp}</span></div>`;
   },
 
   /* ---------- Bola de captura ---------- */
@@ -1316,6 +1498,14 @@ const UI = {
     this.els.starter.hidden = false;
   },
   hideStarter() { this.els.starter.hidden = true; },
+
+  /* Espera a que se pulse el botón de una superposición */
+  waitBtn(btn) {
+    btn.hidden = false;
+    return new Promise((resolve) => {
+      btn.onclick = () => { Sfx.menu(); btn.onclick = null; resolve(); };
+    });
+  },
 
   /* ---------- Secuencia de evolución ---------- */
   async evolution(mon, toId) {
@@ -1356,46 +1546,22 @@ const UI = {
     buzz([60, 40, 140]);
     const newName = mon.nickname || DATA.POKEDEX[toId].name;
     txt.textContent = `¡Enhorabuena! ¡Tu ${oldName} ha evolucionado en ${newName}!`;
-    btn.hidden = false;
-    await new Promise((resolve) => {
-      btn.onclick = () => { Sfx.menu(); btn.onclick = null; resolve(); };
-    });
+    await this.waitBtn(btn);
     ov.classList.remove('show');
   },
 
-  /* ---------- Secuencia de renacimiento: luz → huevo → grietas → eclosión ---------- */
-  async rebirthAnim(o) {
-    const ov = this.els.reb, stage = this.els.rebStage, txt = this.els.rebText, btn = this.els.rebBtn;
-    const k = Math.min(speed(), 2);
-    const pre = new Image();
-    pre.src = o.toUrl;
-    btn.hidden = true;
-    ov.classList.remove('hatched', 'flash');
-    stage.innerHTML = `<img class="reb-mon" src="${o.fromUrl}" alt="" draggable="false">`;
-    ov.classList.add('show');
-    txt.textContent = `${o.oldName} se está envolviendo en luz...`;
-    Sfx.charge();
-    await sleep(1000 / k);
+  /* Coordenadas del centro del escenario dentro de la superposición */
+  stageCenter() {
+    const r = this.els.rebStage.getBoundingClientRect();
+    const orr = this.els.reb.getBoundingClientRect();
+    return { x: r.left - orr.left + r.width / 2, y: r.top - orr.top + r.height / 2 };
+  },
 
-    // 1) Luz
-    $('.reb-mon', stage).classList.add('glow-white');
-    Sfx.absorb();
-    buzz(40);
-    await sleep(1100 / k);
-
-    // 2) Huevo
-    ov.classList.add('flash');
-    await sleep(160);
-    stage.innerHTML = `<div class="reb-egg">${this.eggSvg()}</div>`;
-    await sleep(240);
-    ov.classList.remove('flash');
-    txt.textContent = '¡Se ha convertido en un Huevo!';
-    Sfx.drop();
-    await sleep(900 / k);
-
-    // 3) Meneos y grietas
+  /* Huevo que se agita, se agrieta y eclosiona (común a Renacer y Casino) */
+  async eggCrackSequence(lines, k, spotA, spotB) {
+    const stage = this.els.rebStage, txt = this.els.rebText;
+    stage.innerHTML = `<div class="reb-egg">${this.eggSvg(spotA, spotB)}</div>`;
     const egg = $('.reb-egg', stage);
-    const lines = ['...', '¡El Huevo se está moviendo!', '¡Está a punto de eclosionar!'];
     for (let i = 0; i < 3; i++) {
       txt.textContent = lines[i];
       egg.classList.remove('wobble');
@@ -1408,29 +1574,63 @@ const UI = {
       buzz(40 + i * 40);
       await sleep(820 / k);
     }
-
-    // 4) Eclosión
     egg.classList.remove('wobble');
     egg.classList.add('shiver');
     await sleep(650 / k);
+  },
+
+  async hatchReveal(toUrl, burstColor) {
+    const ov = this.els.reb, stage = this.els.rebStage;
     Sfx.hatch();
     buzz([60, 40, 60, 40, 240]);
     ov.classList.add('flash');
     await sleep(180);
-    stage.innerHTML = `<img class="reb-mon born" src="${o.toUrl}" alt="" draggable="false">`;
+    stage.innerHTML = `<img class="reb-mon born" src="${toUrl}" alt="" draggable="false">`;
     ov.classList.add('hatched');
-    const r = stage.getBoundingClientRect();
-    const orr = ov.getBoundingClientRect();
-    const cx = r.left - orr.left + r.width / 2, cy = r.top - orr.top + r.height / 2;
-    this.burstAt(cx, cy, '#ffd84a', 24, true, ov);
-    setTimeout(() => this.burstAt(cx, cy, '#fff6c0', 16, true, ov), 260);
+    const c = this.stageCenter();
+    this.burstAt(c.x, c.y, burstColor, 24, true, ov);
+    setTimeout(() => this.burstAt(c.x, c.y, '#fff6c0', 16, true, ov), 260);
     await sleep(300);
     ov.classList.remove('flash');
+  },
+
+  closeReb() {
+    this.els.reb.classList.remove('show', 'hatched', 'flash', 'alpha-awake');
+    this.els.rebStage.classList.remove('shiny-awake', 'alpha-awake');
+  },
+
+  /* ---------- Renacimiento: luz → huevo → grietas → eclosión ---------- */
+  async rebirthAnim(o) {
+    const ov = this.els.reb, stage = this.els.rebStage, txt = this.els.rebText, btn = this.els.rebBtn;
+    const k = Math.min(speed(), 2);
+    const pre = new Image();
+    pre.src = o.toUrl;
+    btn.hidden = true;
+    btn.textContent = '¡GENIAL!';
+    ov.classList.remove('hatched', 'flash');
+    stage.innerHTML = `<img class="reb-mon" src="${o.fromUrl}" alt="" draggable="false">`;
+    ov.classList.add('show');
+    txt.textContent = `${o.oldName} se está envolviendo en luz...`;
+    Sfx.charge();
+    await sleep(1000 / k);
+
+    $('.reb-mon', stage).classList.add('glow-white');
+    Sfx.absorb();
+    buzz(40);
+    await sleep(1100 / k);
+
+    ov.classList.add('flash');
+    await sleep(160);
+    ov.classList.remove('flash');
+    txt.textContent = '¡Se ha convertido en un Huevo!';
+    Sfx.drop();
+    await this.eggCrackSequence(['...', '¡El Huevo se está moviendo!', '¡Está a punto de eclosionar!'], k);
+    await this.hatchReveal(o.toUrl, '#ffd84a');
 
     const stars = '★'.repeat(Math.min(o.stars, 5)) + (o.stars > 5 ? `×${o.stars}` : '');
     txt.innerHTML =
       `<span class="reb-title">¡${esc(o.newName)} ha renacido! <b class="reb-stars">${stars}</b></span>` +
-      `<span class="reb-line">+${pct(C.rebirthStatBonus * o.stars)} estadísticas · +${pct(C.rebirthExpBonus * o.stars)} EXP</span>` +
+      `<span class="reb-line num">+${pct(C.rebirthStatBonus * o.stars)} estadísticas · +${pct(C.rebirthExpBonus * o.stars)} EXP</span>` +
       `<span class="reb-line">Conserva <b>${esc(o.moveName)}</b> desde el Nv ${C.rebirthLevel}</span>`;
     if (o.becameShiny) {
       await sleep(700);
@@ -1439,13 +1639,110 @@ const UI = {
       stage.classList.add('shiny-awake');
       txt.innerHTML += '<span class="reb-shiny">✦ ¡¡HA DESPERTADO COMO SHINY!! ✦</span>';
     }
-    btn.hidden = false;
-    await new Promise((resolve) => {
-      btn.onclick = () => { Sfx.menu(); btn.onclick = null; resolve(); };
-    });
-    ov.classList.remove('show', 'hatched');
-    stage.classList.remove('shiny-awake');
-  }
+    if (o.becameAlpha) {
+      await sleep(700);
+      Sfx.alpha();
+      buzz([120, 60, 200]);
+      stage.classList.add('alpha-awake');
+      txt.innerHTML += '<span class="reb-alpha">🔴 ¡¡HA DESPERTADO COMO ALFA!! 🔴</span>';
+    }
+    await this.waitBtn(btn);
+    this.closeReb();
+  },
+
+  /* ---------- Suero Alfa: temblor, aura roja y sonido épico ---------- */
+  async serumAnim(mon) {
+    const ov = this.els.reb, stage = this.els.rebStage, txt = this.els.rebText, btn = this.els.rebBtn;
+    const k = Math.min(speed(), 2);
+    btn.hidden = true;
+    btn.textContent = '¡BRUTAL!';
+    ov.classList.remove('hatched', 'flash');
+    stage.innerHTML = `<img class="reb-mon" src="${Mon.sprite(mon)}" alt="" draggable="false">`;
+    ov.classList.add('show');
+    txt.textContent = `${Mon.name(mon)} bebe el Suero Alfa...`;
+    Sfx.potion();
+    await sleep(900 / k);
+    const img = $('.reb-mon', stage);
+    img.classList.add('serum-shake');
+    txt.textContent = '¡Su cuerpo empieza a temblar!';
+    Sfx.charge();
+    buzz([40, 30, 40, 30, 40]);
+    await sleep(1300 / k);
+    ov.classList.add('flash', 'alpha-awake');
+    Sfx.epic();
+    buzz([150, 60, 250]);
+    await sleep(200);
+    ov.classList.remove('flash');
+    img.classList.remove('serum-shake');
+    img.classList.add('alpha-grow');
+    const c = this.stageCenter();
+    this.burstAt(c.x, c.y, '#ff3b3b', 26, false, ov);
+    setTimeout(() => this.burstAt(c.x, c.y, '#ffb347', 18, true, ov), 240);
+    txt.innerHTML = `<span class="reb-title">¡${esc(Mon.name(mon))} es ahora ALFA!</span>` +
+      `<span class="reb-line num">+${pct(C.alphaStatMult - 1)} estadísticas · tamaño gigante · aura roja</span>`;
+    await this.waitBtn(btn);
+    this.closeReb();
+  },
+
+  /* ---------- Casino: ruleta de sprites → huevo → eclosión ---------- */
+  async gachaAnim(o) {
+    const ov = this.els.reb, stage = this.els.rebStage, txt = this.els.rebText, btn = this.els.rebBtn;
+    const k = Math.min(speed(), 2);
+    const toUrl = Mon.spriteUrl(o.speciesId, false, o.shiny);
+    const pre = new Image();
+    pre.src = toUrl;
+    btn.hidden = true;
+    btn.textContent = '¡A POR MÁS!';
+    ov.classList.remove('hatched', 'flash');
+    ov.classList.add('show');
+
+    // 1) Ruleta que se frena poco a poco
+    stage.innerHTML = '<div class="roulette"><img alt="" draggable="false"></div>';
+    const rimg = $('.roulette img', stage);
+    txt.textContent = `${o.eggName}: ¡la ruleta está girando!`;
+    let delay = 55, i = 0;
+    while (delay < 360) {
+      rimg.src = Mon.spriteUrl(pick(o.pool), false, false);
+      Sfx.tick();
+      if (i % 3 === 0) buzz(8);
+      await sleep(delay / k);
+      delay *= 1.11;
+      i++;
+    }
+    rimg.parentElement.classList.add('stop');
+    rimg.style.filter = 'brightness(0)';
+    rimg.src = toUrl;
+    txt.textContent = o.legendary ? '¡¿Qué es esa presencia?!' : '¡Un Huevo ha salido de la máquina!';
+    if (o.legendary) { Sfx.legend(); this.shakeEl(stage); }
+    else Sfx.drop();
+    await sleep(1000 / k);
+
+    // 2) Huevo con el color del tipo de huevo
+    await this.eggCrackSequence(['...', '¡Se está moviendo!', o.legendary ? '¡Una energía inmensa sale del Huevo!' : '¡Está a punto de eclosionar!'], k, o.spot, o.spotDark);
+    await this.hatchReveal(toUrl, o.color);
+
+    const sp = DATA.POKEDEX[o.speciesId];
+    txt.innerHTML = `<span class="reb-title">¡Ha nacido ${esc(sp.name)}!</span>` +
+      `<span class="reb-line num">Nv ${o.level} · ${o.dest === 'party' ? 'se une a tu equipo' : 'enviado a la Caja del PC'}</span>`;
+    if (o.legendary) txt.innerHTML += '<span class="reb-legend">★ ¡POKÉMON LEGENDARIO! ★</span>';
+    if (o.shiny) {
+      await sleep(600);
+      Sfx.shiny();
+      stage.classList.add('shiny-awake');
+      txt.innerHTML += '<span class="reb-shiny">✦ ¡¡SHINY!! ✦</span>';
+    }
+    if (o.alpha) {
+      await sleep(600);
+      Sfx.alpha();
+      stage.classList.add('alpha-awake');
+      buzz([120, 60, 200]);
+      txt.innerHTML += '<span class="reb-alpha">🔴 ¡¡ALFA!! 🔴</span>';
+    }
+    await this.waitBtn(btn);
+    this.closeReb();
+  },
+
+  shakeEl(el) { el.classList.remove('shake-big'); void el.offsetWidth; el.classList.add('shake-big'); setTimeout(() => el.classList.remove('shake-big'), 600); }
 };
 
 /* =====================================================================
@@ -1453,20 +1750,25 @@ const UI = {
    ===================================================================== */
 const AI = {
   choose(self, target) {
+    if (self.recharging) return 'recharge';
     if (self.charging) return self.charging;
-    const usable = self.mon.moves.filter((s) => s.pp > 0);
+    const usable = Battle.movesOf(self).filter((s) => s.pp > 0);
     if (!usable.length) return 'struggle';
-    const tTypes = Mon.sp(target.mon).types;
+    const tTypes = Battle.typesOf(target);
     const hpRatio = self.mon.hp / self.mon.stats.hp;
-    const pick = pickWeighted(usable, (s) => {
+    const chosen = pickWeighted(usable, (s) => {
       const mv = DATA.MOVES[s.id];
       const e = mv.effect || {};
+      if (mv.dreamEater) return target.mon.status === 'slp' ? 70 : 0.5;
+      if (e.kind === 'ohko') return Battle.speedOf(target) > Battle.speedOf(self) ? 0.5 : 12;
       if (Battle.isDamaging(mv)) {
-        const eff = mv.levelDamage ? 1 : Battle.typeEff(mv.type, tTypes);
+        const eff = (mv.levelDamage || mv.psywave) ? 1 : Battle.typeEff(mv.type, tTypes);
         if (mv.selfKO) return hpRatio < 0.3 ? 40 : 4;
+        if (mv.recharge) return eff === 0 ? 0.5 : 25 + (mv.power || 40) * eff * 0.3;
         return eff === 0 ? 1 : 30 + (mv.power || 40) * eff * 0.5;
       }
       if (e.kind === 'status' && target.mon.status) return 2;
+      if (e.kind === 'status' && e.status === 'slp' && target.mon.talent === 'coldmind') return 1;
       if (e.kind === 'confuse' && target.confused > 0) return 2;
       if (e.kind === 'stat') {
         const who = e.target === 'self' ? self : target;
@@ -1475,42 +1777,69 @@ const AI = {
       }
       if (e.kind === 'seed' && target.seeded) return 2;
       if (e.kind === 'focus' && self.focus) return 2;
+      if (e.kind === 'screen') return self[e.screen] ? 1 : 16;
+      if (e.kind === 'haze') {
+        const mine = Object.values(self.stages).reduce((a, b) => a + b, 0);
+        const theirs = Object.values(target.stages).reduce((a, b) => a + b, 0);
+        return mine < 0 || theirs > 1 ? 30 : 2;
+      }
+      if (e.kind === 'transform') return self.tf ? 0.5 : 80;
+      if (e.kind === 'splash') return 1;
       if (e.kind === 'heal' || e.kind === 'rest') return hpRatio < 0.5 ? 45 : 2;
       return 22;
     });
-    return pick.id;
+    return chosen.id;
   }
 };
 
 /* =====================================================================
-   9. BATTLE — motor de combate por turnos (reglas Gen 1)
+   9. BATTLE — motor de combate por turnos (reglas Gen 1 + extras)
    ===================================================================== */
 const Battle = {
   fighter(mon, side) {
-    return {
+    const f = {
       mon, side,
       stages: { atk: 0, def: 0, spd: 0, spc: 0, acc: 0, eva: 0 },
       seeded: false,
       charging: null,
+      recharging: false,
       flinch: false,
       focus: false,
-      confused: 0
+      confused: 0,
+      toxic: 0,          // contador de Tóxico (N/16)
+      reflect: false,
+      light_screen: false,
+      tf: null,          // datos de Transformación
+      warcry: null       // estadística potenciada por Grito de Guerra
     };
+    if (mon.talent === 'warcry') f.warcry = mon.stats.atk >= mon.stats.spc ? 'atk' : 'spc';
+    return f;
   },
 
   who(f) {
     if (f.side !== 'foe') return Mon.name(f.mon);
-    return State.battle && State.battle.trainer ? `${Mon.name(f.mon)} enemigo` : `${Mon.name(f.mon)} salvaje`;
+    const B = State.battle;
+    if (B && B.raid) return `${Mon.name(f.mon)} jefe`;
+    return B && B.trainer ? `${Mon.name(f.mon)} enemigo` : `${Mon.name(f.mon)} salvaje`;
   },
 
+  /* Transformación cambia tipos, estadísticas y movimientos */
+  typesOf(f) { return f.tf ? f.tf.types : Mon.sp(f.mon).types; },
+  movesOf(f) { return f.tf ? f.tf.moves : f.mon.moves; },
+  baseStat(f, key) { return f.tf && key !== 'hp' ? f.tf.stats[key] : f.mon.stats[key]; },
+  critSpeed(f) { return DATA.POKEDEX[f.tf ? f.tf.speciesId : f.mon.speciesId].base.spd; },
+
   isDamaging(mv) {
-    return mv.power > 0 || !!mv.fixedDamage || !!mv.levelDamage || !!(mv.effect && mv.effect.kind === 'halfHp');
+    return mv.power > 0 || !!mv.fixedDamage || !!mv.levelDamage || !!mv.psywave ||
+      !!(mv.effect && (mv.effect.kind === 'halfHp' || mv.effect.kind === 'ohko'));
   },
   powerLabel(mv) {
     if (mv.power > 0) return mv.hits ? `${mv.power}×${Array.isArray(mv.hits) ? mv.hits.join('-') : mv.hits}` : mv.power;
     if (mv.fixedDamage) return `=${mv.fixedDamage}`;
     if (mv.levelDamage) return '=Nv';
+    if (mv.psywave) return '≈Nv';
     if (mv.effect && mv.effect.kind === 'halfHp') return '½';
+    if (mv.effect && mv.effect.kind === 'ohko') return 'KO';
     return '—';
   },
 
@@ -1522,23 +1851,27 @@ const Battle = {
   stageMult(s) { return s >= 0 ? (2 + s) / 2 : 2 / (2 - s); },
   accMult(s) { return s >= 0 ? (3 + s) / 3 : 3 / (3 - s); },
 
-  stat(f, key) { return clamp(Math.floor(f.mon.stats[key] * this.stageMult(f.stages[key])), 1, 999); },
+  stat(f, key) {
+    let v = this.baseStat(f, key) * this.stageMult(f.stages[key]);
+    if (f.warcry === key) v *= 1 + C.talent.warCryBonus;
+    return clamp(Math.floor(v), 1, 99999);
+  },
   speedOf(f) {
     let s = this.stat(f, 'spd');
     if (f.mon.status === 'par') s = Math.floor(s / 4);
     return Math.max(1, s);
   },
 
-  /* Fórmula de daño de 1ª Generación */
+  /* Fórmula de daño de 1ª Generación + objetos y talentos */
   calcDamage(att, def, mv) {
-    const defTypes = Mon.sp(def.mon).types;
+    const defTypes = this.typesOf(def);
     const eff = this.typeEff(mv.type, defTypes);
     if (eff === 0) return { dmg: 0, eff, crit: false };
 
-    // Crítico basado en la Velocidad base (Gen 1)
-    let critT = Math.floor(Mon.sp(att.mon).base.spd / 2);
+    let critT = Math.floor(this.critSpeed(att) / 2);
     if (mv.highCrit) critT *= 8;
     if (att.focus) critT *= 4;
+    if (att.mon.heldItem === 'scopelens') critT *= C.scopeLensMult;
     critT = Math.min(255, critT);
     const crit = Math.random() * 256 < critT;
 
@@ -1547,23 +1880,25 @@ const Battle = {
     const dKey = special ? 'spc' : 'def';
     let A, D;
     if (crit) {
-      // Los críticos ignoran cambios de nivel y quemaduras
-      A = att.mon.stats[aKey];
-      D = def.mon.stats[dKey];
+      A = this.baseStat(att, aKey);
+      D = this.baseStat(def, dKey);
     } else {
       A = this.stat(att, aKey);
       D = this.stat(def, dKey);
       if (!special && att.mon.status === 'brn') A = Math.floor(A / 2);
+      if ((!special && def.reflect) || (special && def.light_screen)) D *= 2;   // Reflejo / Pantalla de Luz
     }
     const L = crit ? att.mon.level * 2 : att.mon.level;
     let dmg = Math.floor(Math.floor(Math.floor(2 * L / 5 + 2) * mv.power * A / Math.max(1, D)) / 50) + 2;
-    if (Mon.sp(att.mon).types.includes(mv.type)) dmg = Math.floor(dmg * 1.5); // STAB
+    if (this.typesOf(att).includes(mv.type)) dmg = Math.floor(dmg * 1.5); // STAB
     dmg = Math.floor(dmg * eff);
     dmg = Math.floor(dmg * rand(217, 255) / 255);
+    if (crit && att.mon.talent === 'critfury') dmg = Math.floor(dmg * C.talent.critFuryMult);
+    if (eff > 1 && att.mon.talent === 'coldmind') dmg = Math.floor(dmg * (1 + C.talent.coldMindSeBonus));
+    if (att.mon.heldItem === 'lifeorb') dmg = Math.floor(dmg * C.lifeOrbDamage);
     return { dmg: Math.max(1, dmg), eff, crit };
   },
 
-  /* Golpe a sí mismo por confusión: 40 de potencia, sin tipo */
   confusionDamage(f) {
     const A = this.stat(f, 'atk'), D = this.stat(f, 'def');
     const L = f.mon.level;
@@ -1571,7 +1906,6 @@ const Battle = {
     return Math.max(1, Math.floor(d * rand(217, 255) / 255));
   },
 
-  /* Nº de golpes: Gen 1 → 2 o 3 (37,5 % cada uno), 4 o 5 (12,5 % cada uno) */
   rollHits(mv) {
     if (!mv.hits) return 1;
     if (!Array.isArray(mv.hits)) return mv.hits;
@@ -1584,13 +1918,16 @@ const Battle = {
   },
 
   spendPP(f, moveId) {
-    const slot = f.mon.moves.find((s) => s.id === moveId);
+    const slot = this.movesOf(f).find((s) => s.id === moveId);
     if (slot && slot.pp > 0) slot.pp--;
     if (f.side === 'player') UI.renderMoves();
   },
 
-  /* Objetos y cambios van antes que cualquier movimiento */
-  rank(a) { return a.kind === 'move' ? (DATA.MOVES[a.id].priority || 0) : 10; },
+  rank(a) {
+    if (a.kind === 'move') return DATA.MOVES[a.id] ? (DATA.MOVES[a.id].priority || 0) : 0;
+    if (a.kind === 'recharge') return 0;
+    return 10;
+  },
   compare(a, b) {
     const pa = this.rank(a), pb = this.rank(b);
     if (pa !== pb) return pb - pa;
@@ -1599,31 +1936,31 @@ const Battle = {
     return Math.random() < 0.5 ? -1 : 1;
   },
 
-  /* Un turno completo.
-     pAct: { kind:'move', id } | { kind:'item', item, target } | { kind:'switch', idx } | null (huida fallida) */
+  /* pAct: { kind:'move', id } | { kind:'recharge' } | { kind:'item', item, target } | { kind:'switch', idx } | null */
   async turn(pAct) {
     const B = State.battle;
     if (!B || B.over) return;
     B.turn++;
     const acts = [];
     if (pAct) acts.push({ ...pAct, f: B.player });
-    acts.push({ kind: 'move', id: AI.choose(B.foe, B.player), f: B.foe });
+    const foeId = AI.choose(B.foe, B.player);
+    acts.push(foeId === 'recharge' ? { kind: 'recharge', f: B.foe } : { kind: 'move', id: foeId, f: B.foe });
     if (acts.length === 2) acts.sort((a, b) => this.compare(a, b));
 
     for (const a of acts) {
       if (B.over) return;
       if (a.f.mon.hp <= 0) continue;
-      if (a.f.side === 'player' && a.f !== B.player) continue; // el que iba a actuar ya no está
+      if (a.f.side === 'player' && a.f !== B.player) continue;
       if (a.f.side === 'foe' && a.f !== B.foe) continue;
       const target = a.f.side === 'player' ? B.foe : B.player;
       if (a.kind === 'move') await this.execute(a.f, target, a.id);
+      else if (a.kind === 'recharge') await this.recharge(a.f);
       else if (a.kind === 'item') await this.useItem(a);
       else if (a.kind === 'switch') await this.switchTo(a.idx, false);
       if (B.over) return;
       if (await this.checkFaint(B)) return;
     }
 
-    // Daño residual al final del turno
     for (const side of ['player', 'foe']) {
       if (B.over) return;
       const f = side === 'player' ? B.player : B.foe;
@@ -1635,14 +1972,19 @@ const Battle = {
     B.foe.flinch = false;
   },
 
+  async recharge(f) {
+    f.recharging = false;
+    await UI.say(`¡${this.who(f)} necesita recuperarse!`);
+  },
+
   async useItem(a) {
     const it = DATA.ITEMS[a.item];
     if (!it) return;
     if (it.kind === 'ball') await Capture.throwBall(a.item);
     else if (it.kind === 'potion') await Items.usePotion(a.item, a.target);
+    else if (it.kind === 'revive') await Items.useRevive(a.item, a.target);
   },
 
-  /* Cambiar de Pokémon (forced = tras debilitarse, sin retirar al anterior) */
   async switchTo(idx, forced) {
     const B = State.battle;
     const m = State.save.party[idx];
@@ -1659,6 +2001,16 @@ const Battle = {
     await UI.playerEnter();
     if (m.isShiny) { Sfx.shiny(); UI.sparkle('player', 2); }
     await UI.say(`¡Adelante, ${Mon.name(m)}!`, 420);
+    await this.onEnter(B.player);
+  },
+
+  /* Talento al entrar en combate */
+  async onEnter(f) {
+    if (!f.warcry) return;
+    Sfx.statUp();
+    UI.floatText(f.side, `${DATA.STAT_SHORT[f.warcry]} ▲`, 'up');
+    UI.statAnim(f.side, true);
+    await UI.say(`¡Grito de Guerra! ${cap(DATA.STAT_NAMES[f.warcry])} de ${this.who(f)} sube un ${pct(C.talent.warCryBonus)}.`);
   },
 
   async execute(user, target, moveId) {
@@ -1679,6 +2031,19 @@ const Battle = {
         await UI.say(`${uN} está dormido como un tronco.`);
       }
       return;
+    }
+    if (m.status === 'frz') {
+      user.charging = null;
+      if (chance(C.thawChance)) {
+        m.status = null;
+        UI.renderInfo(user.side);
+        await UI.say(`¡${uN} se ha descongelado!`);
+      } else {
+        Sfx.freeze();
+        UI.floatText(user.side, '❄', 'status');
+        await Promise.all([UI.freezeAnim(user.side), UI.say(`¡${uN} está congelado!`)]);
+        return;
+      }
     }
     if (user.flinch) {
       user.flinch = false;
@@ -1723,8 +2088,12 @@ const Battle = {
     else if (moveId !== 'struggle') this.spendPP(user, moveId);
 
     await UI.say(`¡${uN} usó ${mv.name}!`, 380);
+    await this.perform(user, target, mv);
+  },
 
-    // 3) Precisión
+  /* Precisión y resolución (también la usa Metrónomo) */
+  async perform(user, target, mv) {
+    const uN = this.who(user);
     if (mv.acc !== null) {
       const acc = mv.acc * this.accMult(user.stages.acc - target.stages.eva);
       if (!chance(acc)) {
@@ -1735,20 +2104,27 @@ const Battle = {
         return;
       }
     }
-
-    // 4) Resolución
     if (this.isDamaging(mv)) await this.damageMove(user, target, mv);
     else await this.statusMove(user, target, mv);
   },
 
   async damageMove(user, target, mv) {
     const B = State.battle;
-    const tTypes = Mon.sp(target.mon).types;
+    const tTypes = this.typesOf(target);
     const tN = this.who(target), uN = this.who(user);
     const e = mv.effect || null;
     let dmg, eff, crit = false, fixed = false;
 
-    if (e && e.kind === 'halfHp') {
+    if (mv.dreamEater && target.mon.status !== 'slp') {
+      await UI.say(`¡${tN} no está dormido! No afecta...`);
+      return;
+    }
+    if (e && e.kind === 'ohko') {
+      eff = this.typeEff(mv.type, tTypes) === 0 ? 0 : 1;
+      if (eff && this.speedOf(target) > this.speedOf(user)) { await UI.say('¡Pero falló!'); return; }
+      dmg = target.mon.hp;
+      fixed = true;
+    } else if (e && e.kind === 'halfHp') {
       eff = this.typeEff(mv.type, tTypes) === 0 ? 0 : 1;
       dmg = Math.max(1, Math.floor(target.mon.hp / 2));
       fixed = true;
@@ -1757,8 +2133,12 @@ const Battle = {
       dmg = mv.fixedDamage;
       fixed = true;
     } else if (mv.levelDamage) {
-      eff = 1;                       // Gen 1: Mov. Sísmico / Tinieblas ignoran los tipos
+      eff = 1;
       dmg = user.mon.level;
+      fixed = true;
+    } else if (mv.psywave) {
+      eff = 1;
+      dmg = rand(1, Math.max(1, Math.floor(user.mon.level * 1.5)));
       fixed = true;
     } else {
       ({ dmg, eff, crit } = this.calcDamage(user, target, mv));
@@ -1770,10 +2150,16 @@ const Battle = {
     }
 
     if (mv.selfKO) { Sfx.boom(); UI.flash('#fff2c0'); UI.shake(true); buzz([100, 50, 160]); }
+    if (mv.recharge) { Sfx.beam(); UI.flash('#fff7d0'); }
     await UI.attackAnim(user.side);
 
-    const hits = this.rollHits(mv);
-    const big = crit || (!fixed && eff > 1) || !!mv.selfKO;
+    let hits = this.rollHits(mv);
+    let doubled = false;
+    if (hits === 1 && !mv.selfKO && !(e && e.kind === 'ohko') && user.mon.talent === 'doublestrike' && chance(C.talent.doubleStrikeChance)) {
+      hits = 2;
+      doubled = true;
+    }
+    const big = crit || (!fixed && eff > 1) || !!mv.selfKO || (e && e.kind === 'ohko');
     let total = 0, landed = 0;
     for (let h = 0; h < hits && target.mon.hp > 0; h++) {
       const old = target.mon.hp;
@@ -1792,31 +2178,41 @@ const Battle = {
           UI.flash();
           buzz(crit ? [45, 30, 70] : 60);
         }
-        if (crit) UI.floatText(target.side, '¡CRÍTICO!', 'tag', -30);
+        if (e && e.kind === 'ohko') UI.floatText(target.side, '¡FULMINADO!', 'tag', -30);
+        else if (crit) UI.floatText(target.side, '¡CRÍTICO!', 'tag', -30);
         else if (!fixed && eff > 1) UI.floatText(target.side, '¡EFICAZ!', 'tag', -30);
       } else {
         Sfx.hit();
+        if (doubled) UI.floatText(user.side, '¡x2!', 'tag', -20);
       }
       UI.burst(target.side, DATA.TYPES[mv.type].color, big ? 16 : 8);
       UI.floatText(target.side, `-${d}`, big && h === 0 ? 'big' : '');
       await Promise.all([UI.hitAnim(target.side), UI.tweenHp(target.side, old, target.mon.hp)]);
     }
 
-    if (hits > 1) await UI.say(`¡Ha golpeado ${landed} ${landed === 1 ? 'vez' : 'veces'}!`, 520);
-    if (crit) await UI.say('¡Un golpe crítico!', 520);
+    if (doubled && landed > 1) await UI.say(`¡Doble Golpe! ${uN} ha atacado dos veces.`, 520);
+    else if (hits > 1) await UI.say(`¡Ha golpeado ${landed} ${landed === 1 ? 'vez' : 'veces'}!`, 520);
+    if (e && e.kind === 'ohko') await UI.say('¡Fulminado de un solo golpe!', 560);
+    if (crit) await UI.say(user.mon.talent === 'critfury' ? '¡Golpe crítico con Furia Crítica!' : '¡Un golpe crítico!', 520);
     if (!fixed && eff > 1) await UI.say('¡Es muy eficaz!', 520);
     else if (!fixed && eff < 1) await UI.say('No es muy eficaz...', 520);
 
-    // Drenaje (Absorber, Chupavidas)
+    // Un ataque de fuego descongela
+    if (mv.type === 'fire' && target.mon.status === 'frz' && target.mon.hp > 0) {
+      target.mon.status = null;
+      UI.renderInfo(target.side);
+      await UI.say(`¡El fuego ha descongelado a ${tN}!`);
+    }
+
+    // Drenaje
     if (mv.drain && user.mon.hp > 0) {
-      const heal = Math.min(user.mon.stats.hp - user.mon.hp, Math.max(1, Math.floor(total * mv.drain)));
-      if (heal > 0) {
-        const o = user.mon.hp;
-        user.mon.hp += heal;
-        UI.floatText(user.side, `+${heal}`, 'heal');
-        await UI.tweenHp(user.side, o, user.mon.hp);
-      }
+      await this.healBy(user, Math.max(1, Math.floor(total * mv.drain)));
       await UI.say(`¡${tN} ha perdido energía!`);
+    }
+    // Talento Vampiro
+    if (user.mon.talent === 'vampire' && user.mon.hp > 0 && user.mon.hp < user.mon.stats.hp) {
+      await this.healBy(user, Math.max(1, Math.floor(total * C.talent.vampirePct)));
+      await UI.say(`¡Vampiro! ${uN} absorbe vitalidad.`, 480);
     }
 
     // Día de Pago
@@ -1827,10 +2223,9 @@ const Battle = {
       await UI.say('¡Han caído monedas por todas partes!');
     }
 
-    // Efectos secundarios (solo si el objetivo sigue en pie)
+    // Efectos secundarios
     if (e && target.mon.hp > 0) {
       if (e.kind === 'status' && chance(e.chance !== undefined ? e.chance : 100)) {
-        // Gen 1: un efecto secundario no afecta a Pokémon del mismo tipo que el ataque
         if (!tTypes.includes(mv.type)) await this.applyStatus(target, e.status, false);
       } else if (e.kind === 'flinch' && chance(e.chance)) {
         target.flinch = true;
@@ -1841,18 +2236,40 @@ const Battle = {
       }
     }
 
-    // Retroceso (Forcejeo, Derribo, Doble Filo, Sumisión)
-    if (mv.recoil && user.mon.hp > 0 && !mv.selfKO) {
-      const rec = Math.min(user.mon.hp, Math.max(1, Math.floor(total * mv.recoil)));
-      const o = user.mon.hp;
-      user.mon.hp -= rec;
-      UI.floatText(user.side, `-${rec}`, 'dot');
-      await Promise.all([UI.hitAnim(user.side), UI.tweenHp(user.side, o, user.mon.hp)]);
-      await UI.say(`¡${uN} se ha herido por el retroceso!`);
+    // Talento Escudo Estático: puede paralizar al atacante
+    if (target.mon.talent === 'staticshield' && target.mon.hp > 0 && user.mon.hp > 0 && !user.mon.status &&
+        !this.typesOf(user).includes('electric') && chance(C.talent.staticShieldChance)) {
+      await UI.say(`¡Escudo Estático de ${tN}!`, 420);
+      await this.applyStatus(user, 'par', false);
     }
 
-    // Autodestrucción / Explosión
+    // Retroceso
+    if (mv.recoil && user.mon.hp > 0 && !mv.selfKO) {
+      const rec = Math.min(user.mon.hp, Math.max(1, Math.floor(total * mv.recoil)));
+      await this.directDamage(user, rec);
+      await UI.say(`¡${uN} se ha herido por el retroceso!`);
+    }
+    // Vidasfera
+    if (user.mon.heldItem === 'lifeorb' && user.mon.hp > 0 && !mv.selfKO && !fixed) {
+      const rec = Math.min(user.mon.hp, Math.max(1, Math.floor(user.mon.stats.hp * C.lifeOrbRecoil)));
+      await this.directDamage(user, rec);
+      await UI.say(`¡La Vidasfera resta salud a ${uN}!`, 420);
+    }
+
     if (mv.selfKO) await this.selfKO(user);
+
+    // Hiperrayo: si el objetivo resiste, toca recargar
+    if (mv.recharge && target.mon.hp > 0 && user.mon.hp > 0) user.recharging = true;
+  },
+
+  async healBy(f, amount) {
+    const heal = Math.min(f.mon.stats.hp - f.mon.hp, amount);
+    if (heal <= 0) return 0;
+    const o = f.mon.hp;
+    f.mon.hp += heal;
+    UI.floatText(f.side, `+${heal}`, 'heal');
+    await UI.tweenHp(f.side, o, f.mon.hp);
+    return heal;
   },
 
   async selfKO(f) {
@@ -1878,7 +2295,7 @@ const Battle = {
   async statusMove(user, target, mv) {
     const B = State.battle;
     const e = mv.effect || {};
-    const tTypes = Mon.sp(target.mon).types;
+    const tTypes = this.typesOf(target);
     const tN = this.who(target), uN = this.who(user);
 
     switch (e.kind) {
@@ -1913,15 +2330,37 @@ const Battle = {
         await UI.say(`¡${uN} se está concentrando!`);
         break;
 
+      case 'screen': {
+        const key = e.screen;
+        if (user[key]) { await UI.say('¡Pero falló!'); break; }
+        user[key] = true;
+        Sfx.statUp();
+        UI.burst(user.side, key === 'reflect' ? '#ffd0f0' : '#fff6b0', 12);
+        UI.statAnim(user.side, true);
+        await UI.say(key === 'reflect' ? `¡${uN} se protege del daño físico!` : `¡${uN} se protege del daño especial!`);
+        break;
+      }
+
+      case 'haze':
+        for (const f of [user, target]) {
+          for (const k of Object.keys(f.stages)) f.stages[k] = 0;
+          f.confused = 0;
+          f.focus = false;
+          f.reflect = false;
+          f.light_screen = false;
+          f.seeded = false;
+          f.toxic = 0;
+        }
+        Sfx.statDown();
+        UI.flash('#dfe7ff');
+        await UI.say('¡Se han anulado todos los cambios de características!');
+        break;
+
       case 'heal': {
         const m = user.mon;
         if (m.hp >= m.stats.hp) { await UI.say('¡Pero falló!'); break; }
-        const heal = Math.min(m.stats.hp - m.hp, Math.max(1, Math.floor(m.stats.hp * e.ratio)));
-        const o = m.hp;
-        m.hp += heal;
         Sfx.potion();
-        UI.floatText(user.side, `+${heal}`, 'heal');
-        await UI.tweenHp(user.side, o, m.hp);
+        await this.healBy(user, Math.max(1, Math.floor(m.stats.hp * e.ratio)));
         await UI.say(`¡${uN} ha recuperado salud!`);
         break;
       }
@@ -1929,25 +2368,57 @@ const Battle = {
       case 'rest': {
         const m = user.mon;
         if (m.hp >= m.stats.hp) { await UI.say('¡Pero falló!'); break; }
-        const o = m.hp;
-        m.hp = m.stats.hp;
+        Sfx.potion();
+        await this.healBy(user, m.stats.hp);
         m.status = 'slp';
         m.statusTurns = 2;
-        Sfx.potion();
-        UI.floatText(user.side, `+${m.hp - o}`, 'heal');
-        await UI.tweenHp(user.side, o, m.hp);
+        user.toxic = 0;
         UI.renderInfo(user.side);
         await UI.say(`¡${uN} se ha echado a dormir y ha recuperado toda su salud!`);
         break;
       }
 
+      case 'transform': {
+        if (user.tf) { await UI.say('¡Pero falló!'); break; }
+        const src = target.tf || null;
+        user.tf = {
+          speciesId: src ? src.speciesId : target.mon.speciesId,
+          types: this.typesOf(target).slice(),
+          stats: { atk: this.baseStat(target, 'atk'), def: this.baseStat(target, 'def'), spd: this.baseStat(target, 'spd'), spc: this.baseStat(target, 'spc') },
+          moves: this.movesOf(target).map((s) => ({ id: s.id, pp: 5 }))
+        };
+        Object.assign(user.stages, target.stages);
+        Sfx.absorb();
+        UI.flash('#f0d0ff');
+        UI.renderInfo(user.side);
+        if (user.side === 'player') UI.renderMoves();
+        await UI.say(`¡${uN} se ha transformado en ${DATA.POKEDEX[user.tf.speciesId].name}!`);
+        break;
+      }
+
+      case 'metronome': {
+        const pool = Object.keys(DATA.MOVES).filter((id) => {
+          const m2 = DATA.MOVES[id];
+          return !['metronome', 'struggle', 'transform'].includes(id) && !m2.charge;
+        });
+        const id = pick(pool);
+        Sfx.confirm();
+        await UI.say(`¡Metrónomo ha elegido ${DATA.MOVES[id].name}!`);
+        await this.perform(user, target, DATA.MOVES[id]);
+        break;
+      }
+
+      case 'splash':
+        await UI.say('¡Pero no pasó nada!');
+        break;
+
       case 'roar':
-        if (B && B.trainer) { await UI.say('¡Pero falló!'); break; }
+        if (B && (B.trainer || B.raid)) { await UI.say('¡Pero falló!'); break; }
         await this.roar(user, target);
         break;
 
       case 'flee':
-        if (B && B.trainer) { await UI.say('¡Pero falló!'); break; }
+        if (B && (B.trainer || B.raid)) { await UI.say('¡Pero falló!'); break; }
         await this.teleport(user);
         break;
 
@@ -1958,20 +2429,27 @@ const Battle = {
 
   async applyStatus(target, st, primary) {
     const tN = this.who(target);
-    const types = Mon.sp(target.mon).types;
+    const types = this.typesOf(target);
+    const shown = st === 'tox' ? 'psn' : st;
     const info = DATA.STATUS[st];
     if (target.mon.status) {
-      if (primary) await UI.say(target.mon.status === st ? `¡${tN} ya está ${info.adj}!` : '¡Pero falló!');
+      if (primary) await UI.say(target.mon.status === shown ? `¡${tN} ya está ${info.adj}!` : '¡Pero falló!');
       return false;
     }
-    if ((st === 'psn' && types.includes('poison')) || (st === 'brn' && types.includes('fire'))) {
+    if (((st === 'psn' || st === 'tox') && types.includes('poison')) || (st === 'brn' && types.includes('fire')) ||
+        (st === 'frz' && types.includes('ice'))) {
       if (primary) await UI.say(`No afecta a ${tN}...`);
       return false;
     }
-    target.mon.status = st;
+    if (st === 'slp' && target.mon.talent === 'coldmind') {
+      await UI.say(`¡Mente Fría! ${tN} no puede dormirse.`);
+      return false;
+    }
+    target.mon.status = shown;
     target.mon.statusTurns = st === 'slp' ? rand(1, 7) : 0;
-    if (st === 'slp') target.charging = null;
-    Sfx.status();
+    if (st === 'tox') target.toxic = 1;
+    if (st === 'slp' || st === 'frz') target.charging = null;
+    if (st === 'frz') Sfx.freeze(); else Sfx.status();
     UI.floatText(target.side, info.short, 'status');
     UI.renderInfo(target.side);
     await UI.say(`¡${tN} ${info.inflict}!`);
@@ -2032,7 +2510,8 @@ const Battle = {
     const n = this.who(f);
 
     if (m.status === 'psn' || m.status === 'brn') {
-      const d = Math.max(1, Math.floor(m.stats.hp / 16));
+      let d = Math.max(1, Math.floor(m.stats.hp / 16));
+      if (m.status === 'psn' && f.toxic > 0) { d = Math.max(1, Math.floor(m.stats.hp * f.toxic / 16)); f.toxic++; }
       await this.directDamage(f, d);
       await UI.say(m.status === 'psn' ? `¡${n} sufre por el veneno!` : `¡${n} se resiente de la quemadura!`);
       if (m.hp <= 0) return;
@@ -2041,14 +2520,15 @@ const Battle = {
     if (f.seeded && other.mon.hp > 0) {
       const d = Math.min(m.hp, Math.max(1, Math.floor(m.stats.hp / 16)));
       await this.directDamage(f, d);
-      const heal = Math.min(d, other.mon.stats.hp - other.mon.hp);
-      if (heal > 0) {
-        const o = other.mon.hp;
-        other.mon.hp += heal;
-        UI.floatText(other.side, `+${heal}`, 'heal');
-        await UI.tweenHp(other.side, o, other.mon.hp);
-      }
+      await this.healBy(other, d);
       await UI.say(`¡Drenadoras ha restado salud a ${n}!`);
+      if (m.hp <= 0) return;
+    }
+
+    // Restos
+    if (m.heldItem === 'leftovers' && m.hp < m.stats.hp) {
+      await this.healBy(f, Math.max(1, Math.floor(m.stats.hp * C.leftoversRatio)));
+      await UI.say(`¡${n} recupera salud gracias a los Restos!`, 420);
     }
   },
 
@@ -2065,37 +2545,65 @@ const Battle = {
     return false;
   },
 
+  /* Multiplicador de ₽: Cazatesoros (participante) y Moneda Amuleto (en el equipo) */
+  moneyMult(B) {
+    let k = 1;
+    if (State.save.party.some((m) => m.talent === 'treasure' && B.participants.has(m.uid))) k *= C.talent.treasureMult;
+    if (Team.partyHolds('amuletcoin')) k *= C.amuletCoinMult;
+    return k;
+  },
+
+  trainerLabel(t) {
+    if (t.kind === 'gym') return `El Líder ${t.name}`;
+    if (t.champion) return `El Campeón ${t.name}`;
+    return `${t.name} del Alto Mando`;
+  },
+
+  /* EXP repartida: participantes + Repartir EXP, con estrellas, Huevo Suerte y Cueva */
+  async awardExp(B, foe) {
+    const sp = Mon.sp(foe);
+    let total = Math.max(1, Math.floor(sp.baseExp * foe.level / 7));
+    if (B.trainer) total = Math.floor(total * C.trainerExpMult);
+    if (B.raid) total = Math.floor(total * C.trainerExpMult * 2);
+    if (foe.isAlpha) total = Math.floor(total * C.alphaExpMult);
+    if (B.cave) total = Math.floor(total * Cave.lootMult());
+    const party = State.save.party;
+    const gainers = party.filter((m) => m.hp > 0 && B.participants.has(m.uid));
+    const sharers = party.filter((m) => m.hp > 0 && !B.participants.has(m.uid) && m.heldItem === 'expshare');
+    const each = gainers.length ? Math.max(1, Math.floor(total / gainers.length)) : 0;
+    const list = gainers.map((m) => ({ m, base: each, share: false }))
+      .concat(sharers.map((m) => ({ m, base: Math.max(1, Math.floor(each * C.expShareRatio)), share: true })));
+    for (const { m, base, share } of list) {
+      Mon.addStatExp(m, foe.speciesId);
+      if (m.level >= C.maxLevel) continue;
+      let gain = Math.floor(base * Mon.expBonusMult(m));
+      if (m.heldItem === 'luckyegg') gain = Math.floor(gain * C.luckyEggMult);
+      gain = Math.max(1, gain);
+      const tags = [];
+      if (m.rebirths > 0) tags.push(`★ +${pct(C.rebirthExpBonus * m.rebirths)}`);
+      if (m.heldItem === 'luckyegg') tags.push('Huevo Suerte');
+      if (share) tags.push('Repartir EXP');
+      await UI.say(`¡${Mon.name(m)} ha ganado ${gain.toLocaleString('es-ES')} puntos de experiencia!${tags.length ? ` (${tags.join(' · ')})` : ''}`);
+      await Progress.gainExp(m, gain, m === B.player.mon);
+    }
+  },
+
   async onFoeFaint(B) {
     const foe = B.foe.mon;
     const trainer = B.trainer;
     if (!trainer) B.over = true;
     Sfx.faint();
     await UI.faint('foe');
-    await UI.say(`¡${this.who(B.foe)} se ha debilitado!`);
+    await UI.say(`¡${cap(this.who(B.foe))} se ha debilitado!`);
     if (trainer) UI.renderFoe();
 
-    // EXP repartida entre los participantes que siguen en pie (como en Gen 1)
-    const sp = Mon.sp(foe);
-    let total = Math.max(1, Math.floor(sp.baseExp * foe.level / 7));
-    if (trainer) total = Math.floor(total * C.trainerExpMult);
-    if (foe.isAlpha) total = Math.floor(total * C.alphaExpMult);
-    const gainers = State.save.party.filter((m) => m.hp > 0 && B.participants.has(m.uid));
-    const each = gainers.length ? Math.max(1, Math.floor(total / gainers.length)) : 0;
-    for (const m of gainers) {
-      Mon.addStatExp(m, foe.speciesId);
-      const gain = Math.max(1, Math.floor(each * Mon.expBonusMult(m)));
-      const bonus = m.rebirths > 0 ? ` (★ +${pct(C.rebirthExpBonus * m.rebirths)})` : '';
-      await UI.say(`¡${Mon.name(m)} ha ganado ${gain} puntos de experiencia!${bonus}`);
-      await Progress.gainExp(m, gain, m === B.player.mon);
-    }
+    await this.awardExp(B, foe);
 
-    // Entrenador: saca al siguiente Pokémon
     if (trainer) {
       trainer.idx++;
       if (trainer.idx < trainer.team.length) {
-        const g = DATA.GYMS[trainer.gymId];
         const next = trainer.team[trainer.idx];
-        await UI.say(`¡El Líder ${g.leader} va a sacar a ${Mon.name(next)}!`);
+        await UI.say(`¡${this.trainerLabel(trainer)} va a sacar a ${Mon.name(next)}!`);
         B.foe = this.fighter(next, 'foe');
         B.participants = new Set(B.player.mon.hp > 0 ? [B.player.mon.uid] : []);
         Team.markSeen(next.speciesId);
@@ -2106,20 +2614,32 @@ const Battle = {
         return;
       }
       B.over = true;
-      await Gym.victory(B);
+      if (trainer.kind === 'gym') await Gym.victory(B);
+      else await League.victory(B);
       await this.end('win');
       return;
     }
 
-    // Pokédólares (x2 por Shiny, x2 por Alfa)
+    if (B.raid) {
+      await Raid.victory(B);
+      await this.end('win');
+      return;
+    }
+
+    // Salvaje: Pokédólares
     State.save.stats.wins++;
     const mult = (foe.isShiny ? C.variantMoneyMult : 1) * (foe.isAlpha ? C.variantMoneyMult : 1);
-    const reward = Math.round((C.moneyBase + foe.level * C.moneyPerLevel) * mult);
+    const extra = this.moneyMult(B) * (B.cave ? Cave.lootMult() : 1);
+    const reward = Math.round((C.moneyBase + foe.level * C.moneyPerLevel) * mult * extra);
     State.save.money = Math.min(C.maxMoney, State.save.money + reward);
     Sfx.coin();
     UI.renderMoney();
     UI.floatText('player', `+${money(reward)}`, 'money', -10);
-    await UI.say(mult > 1 ? `¡Has conseguido ${money(reward)}! (¡bonus x${mult} por variante!)` : `¡Has conseguido ${money(reward)}!`);
+    const notes = [];
+    if (mult > 1) notes.push(`x${mult} por variante`);
+    if (extra > 1) notes.push(`x${extra.toFixed(extra % 1 ? 1 : 0)} bonus`);
+    await UI.say(`¡Has conseguido ${money(reward)}!${notes.length ? ` (${notes.join(' · ')})` : ''}`);
+    if (B.cave) await Cave.onWin();
 
     await this.end('win');
   },
@@ -2132,7 +2652,6 @@ const Battle = {
     B.player.mon.status = null;
     B.player.mon.statusTurns = 0;
 
-    // ¿Quedan Pokémon en pie? → elegir el siguiente
     if (Team.alive().length > 0) {
       const idx = await Menus.openTeam('forced');
       await this.switchTo(idx, true);
@@ -2140,7 +2659,8 @@ const Battle = {
     }
     B.over = true;
     State.save.stats.losses++;
-    if (B.trainer) await UI.say(`Has perdido contra el Líder ${DATA.GYMS[B.trainer.gymId].leader}...`);
+    if (B.trainer) await UI.say(`Has perdido contra ${this.trainerLabel(B.trainer).replace(/^El /, 'el ')}...`);
+    if (B.raid) await UI.say(`El jefe ${Mon.name(B.foe.mon)} era demasiado fuerte... Pierdes la entrada.`);
     await this.end('lose');
   },
 
@@ -2149,7 +2669,6 @@ const Battle = {
     if (B) B.over = true;
     State.battle = null;
 
-    // Monedas de Día de Pago
     if (B && B.payday > 0 && result !== 'lose') {
       State.save.money = Math.min(C.maxMoney, State.save.money + B.payday);
       Sfx.coins();
@@ -2157,9 +2676,13 @@ const Battle = {
       await UI.say(`¡Has recogido ${money(B.payday)} del suelo!`);
     }
 
+    // Derrota en la Liga: se acaba el recorrido
+    if (B && B.trainer && B.trainer.kind === 'league' && result === 'lose') League.fail();
+
     if (Team.alive().length === 0) {
       await UI.say('¡No te quedan Pokémon en condiciones de combatir!');
       await UI.say('Corres a toda prisa al Centro Pokémon...');
+      if (State.league) League.fail();
       Team.healAll();
       UI.renderPlayer();
       Sfx.heal();
@@ -2181,19 +2704,19 @@ const Battle = {
    10. CAPTURE — fórmula y animación de captura
    ===================================================================== */
 const Capture = {
-  /* Probabilidad final (0-1): menos PS y estados alterados = más fácil */
-  probability(mon, ballRatio) {
+  probability(mon, it) {
+    if (it.guaranteed) return 1;                       // Master Ball
     const max = mon.stats.hp;
     const hp = Math.max(1, mon.hp);
     const rate = Mon.sp(mon).catchRate;
-    let a = ((3 * max - 2 * hp) * rate * ballRatio) / (3 * max);
+    let a = ((3 * max - 2 * hp) * rate * it.ratio) / (3 * max);
     const bonus = C.catchStatusBonus[mon.status];
     if (bonus) a *= bonus;
     return clamp(a / 255, 0, 1);
   },
 
-  /* 4 comprobaciones: las 3 primeras son los meneos visibles, la 4ª el "clic" final */
   roll(p) {
+    if (p >= 1) return { shakes: 3, caught: true };
     const s = Math.pow(p, 1 / 4);
     let shakes = 0;
     while (shakes < 3 && Math.random() < s) shakes++;
@@ -2201,7 +2724,9 @@ const Capture = {
     return { shakes, caught };
   },
 
-  async throwBall(ballId) {
+  /* opts.p fuerza la probabilidad (intento especial de incursión).
+     Devuelve true si el Pokémon queda atrapado. */
+  async throwBall(ballId, opts = {}) {
     const B = State.battle;
     const it = DATA.ITEMS[ballId];
     const foe = B.foe.mon;
@@ -2209,7 +2734,6 @@ const Capture = {
 
     await UI.say(`¡Has lanzado una ${it.name}!`, 320);
 
-    // 1) Vuelo en parábola
     const start = UI.spriteBox('player');
     const end = UI.spriteBox('foe');
     const sx = start.x + start.w * 0.2, sy = start.top + start.h * 0.35;
@@ -2227,9 +2751,8 @@ const Capture = {
     Sfx.throwBall();
     await UI.tween(ball, frames, 620, 'linear');
 
-    // 2) Absorción
     Sfx.absorb();
-    UI.burstAt(ex, ey, '#ffffff', 10);
+    UI.burstAt(ex, ey, it.guaranteed ? '#d070ff' : '#ffffff', 10);
     const foeImg = UI.els.foeSprite;
     foeImg.classList.remove('breakout');
     foeImg.classList.add('absorbed');
@@ -2239,7 +2762,6 @@ const Capture = {
       { transform: UI.ballT(ex, ey, 0) }
     ], 420);
 
-    // 3) Caída al suelo con rebote
     const gy = end.bottom - end.h * 0.16;
     Sfx.drop();
     await UI.tween(ball, [
@@ -2251,8 +2773,7 @@ const Capture = {
       { transform: UI.ballT(ex, gy) }
     ], 520, 'ease-in');
 
-    // 4) Meneos con pausa dramática
-    const p = this.probability(foe, it.ratio);
+    const p = opts.p !== undefined ? opts.p : this.probability(foe, it);
     const { shakes, caught } = this.roll(p);
     for (let i = 0; i < shakes; i++) {
       await wait(i === 0 ? 450 : 620);
@@ -2269,7 +2790,6 @@ const Capture = {
     await wait(caught ? 650 : 420);
 
     if (caught) {
-      // 5a) ¡Capturado!
       Sfx.click();
       ball.classList.add('caught');
       await wait(250);
@@ -2280,25 +2800,32 @@ const Capture = {
       UI.flash('#fff3b0');
       await UI.say(`¡Ya está! ¡Has atrapado a ${Mon.name(foe)}!`, 1100);
       await this.store(foe, ballId);
-      B.over = true;
-      await Battle.end('caught');
-    } else {
-      // 5b) Se escapa
-      Sfx.breakout();
-      buzz(80);
-      UI.burstAt(ex, gy - 10, '#ffffff', 12);
-      ball.remove();
-      foeImg.classList.remove('absorbed');
-      void foeImg.offsetWidth;
-      foeImg.classList.add('breakout');
-      await UI.say(DATA.CATCH_FAIL_TEXT[shakes] || DATA.CATCH_FAIL_TEXT[0]);
-      foeImg.classList.remove('breakout');
+      if (!opts.noEnd) {
+        B.over = true;
+        await Battle.end('caught');
+      }
+      return true;
     }
+    Sfx.breakout();
+    buzz(80);
+    UI.burstAt(ex, gy - 10, '#ffffff', 12);
+    ball.remove();
+    foeImg.classList.remove('absorbed');
+    void foeImg.offsetWidth;
+    foeImg.classList.add('breakout');
+    await UI.say(DATA.CATCH_FAIL_TEXT[shakes] || DATA.CATCH_FAIL_TEXT[0]);
+    foeImg.classList.remove('breakout');
+    return false;
   },
 
   async store(foe, ballId) {
     const mon = foe;
     mon.caughtBall = ballId;
+    // Los jefes y los Pokémon de pisos profundos se normalizan (PS sin multiplicar, Nv máx. 100)
+    Mon.capLevel(mon);
+    const ratio = mon.hp / Math.max(1, mon.stats.hp);
+    Mon.calcStats(mon);
+    mon.hp = clamp(Math.round(mon.stats.hp * ratio), 1, mon.stats.hp);
     mon.metLevel = mon.level;
     mon.statusTurns = mon.status === 'slp' ? Math.max(1, mon.statusTurns) : 0;
     State.save.stats.caught++;
@@ -2314,17 +2841,21 @@ const Capture = {
 };
 
 /* =====================================================================
-   11. ITEMS — uso de pociones (en combate o fuera de él)
+   11. ITEMS — uso de objetos
    ===================================================================== */
 const Items = {
+  has(id) { return (State.save.bag[id] || 0) > 0; },
+  take(id) { State.save.bag[id] = Math.max(0, (State.save.bag[id] || 0) - 1); },
+  give(id, n = 1) { State.save.bag[id] = clamp((State.save.bag[id] || 0) + n, 0, C.stackMax); },
+
   async usePotion(itemId, idx) {
     const it = DATA.ITEMS[itemId];
     const m = State.save.party[idx];
-    if (!it || !m || m.hp <= 0 || m.hp >= m.stats.hp || (State.save.bag[itemId] || 0) <= 0) {
+    if (!it || !m || m.hp <= 0 || m.hp >= m.stats.hp || !this.has(itemId)) {
       await UI.say('No tendría ningún efecto.');
       return false;
     }
-    State.save.bag[itemId]--;
+    this.take(itemId);
     const heal = Math.min(it.heal, m.stats.hp - m.hp);
     const shown = m === Team.displayed();
     Sfx.potion();
@@ -2338,6 +2869,93 @@ const Items = {
       m.hp += heal;
     }
     await UI.say(`Has usado ${it.name}. ¡${Mon.name(m)} ha recuperado ${heal} PS!`);
+    return true;
+  },
+
+  async useRevive(itemId, idx) {
+    const it = DATA.ITEMS[itemId];
+    const m = State.save.party[idx];
+    if (!it || !m || m.hp > 0 || !this.has(itemId)) {
+      await UI.say('No tendría ningún efecto.');
+      return false;
+    }
+    this.take(itemId);
+    m.hp = Math.max(1, Math.floor(m.stats.hp * (it.ratio || C.reviveRatio)));
+    m.status = null;
+    m.statusTurns = 0;
+    Sfx.heal();
+    await UI.say(`Has usado ${it.name}. ¡${Mon.name(m)} ha recuperado el conocimiento!`);
+    if (!State.battle && m === Team.displayed()) { UI.renderPlayer(); await UI.playerEnter(); UI.healFx(); }
+    return true;
+  },
+
+  async useCandy(m) {
+    if (m.level >= C.maxLevel) { await UI.say(`${Mon.name(m)} ya está al nivel máximo.`); return false; }
+    this.take('rarecandy');
+    const shown = m === Team.displayed();
+    Sfx.potion();
+    m.exp = Math.max(m.exp, Mon.expFor(m, m.level + 1));
+    await Progress.gainExp(m, 0, shown);
+    await Progress.checkEvolution(m);
+    return true;
+  },
+
+  async useSerum(m) {
+    if (m.isAlpha) { await UI.say(`${Mon.name(m)} ya es Alfa.`); return false; }
+    this.take('alphaserum');
+    await UI.serumAnim(m);
+    m.isAlpha = true;
+    Mon.refreshStats(m);
+    Team.markCaught(m.speciesId, m);
+    State.save.stats.alphaSeen++;
+    UI.renderPlayer();
+    UI.note(`¡${Mon.name(m)} ahora es ALFA para siempre!`);
+    return true;
+  },
+
+  async useStone(itemId, m) {
+    const to = Mon.evoTarget(m, itemId);
+    if (!to) { await UI.say('No tendría ningún efecto.'); return false; }
+    this.take(itemId);
+    await UI.evolution(m, to);
+    m.speciesId = to;
+    Mon.refreshStats(m);
+    Team.markCaught(to, m);
+    if (m === Team.displayed()) { UI.renderPlayer(); await UI.playerEnter(); }
+    await Progress.learnAt(m, m.level);
+    return true;
+  },
+
+  equip(m, itemId) {
+    if (m.heldItem) this.give(m.heldItem);
+    this.take(itemId);
+    m.heldItem = itemId;
+    Sfx.confirm();
+  },
+  unequip(m) {
+    if (!m.heldItem) return;
+    this.give(m.heldItem);
+    m.heldItem = null;
+    Sfx.swap();
+  },
+
+  activateLure(itemId) {
+    const it = DATA.ITEMS[itemId];
+    this.take(itemId);
+    State.save.lures[it.lure] += C.lureDurations[it.lure];
+    Sfx.shiny();
+    UI.renderStrip();
+    UI.note(`¡${it.name} activado! Durará ${State.save.lures[it.lure]} ${it.lure === 'alpha' ? 'encuentros' : 'combates'}.`);
+  },
+
+  useVitamin(itemId, m) {
+    const it = DATA.ITEMS[itemId];
+    const k = it.stat;
+    if ((m.vitamins[k] || 0) >= C.vitaminMax) return false;
+    this.take(itemId);
+    m.vitamins[k] = (m.vitamins[k] || 0) + 1;
+    Mon.refreshStats(m);
+    Sfx.statUp();
     return true;
   }
 };
@@ -2355,7 +2973,7 @@ const Progress = {
       const old = { ...m.stats };
       m.level++;
       Mon.calcStats(m);
-      m.hp = Math.min(m.stats.hp, m.hp + (m.stats.hp - old.hp));
+      m.hp = m.hp > 0 ? Math.min(m.stats.hp, m.hp + (m.stats.hp - old.hp)) : 0;
       Sfx.levelUp();
       buzz([30, 40, 30]);
       if (isActive) {
@@ -2376,13 +2994,14 @@ const Progress = {
   },
 
   async learnAt(m, lvl) {
-    for (const [lv, id] of Mon.sp(m).learnset) {
+    for (const [lv, id] of Mon.learnsetOf(Mon.sp(m))) {
       if (lv !== lvl || !DATA.MOVES[id]) continue;
       if (m.moves.some((s) => s.id === id)) continue;
       await this.learn(m, id);
     }
   },
 
+  /* Devuelve true si lo aprende */
   async learn(m, id) {
     const mv = DATA.MOVES[id];
     const name = Mon.name(m);
@@ -2391,20 +3010,20 @@ const Progress = {
       Sfx.learn();
       UI.renderMoves();
       await UI.say(`¡${name} ha aprendido ${mv.name}!`);
-      return;
+      return true;
     }
     await UI.say(`${name} quiere aprender ${mv.name}...`);
     const choice = await Modal.open({
       title: `¿Aprender ${esc(mv.name)}?`,
       html: `<p>${esc(name)} ya conoce 4 movimientos. Elige uno para olvidarlo:</p>${UI.moveCardHtml(id)}` +
-            (m.inheritedMove ? '<p class="md-note">🔒 El movimiento heredado por Renacimiento no se puede olvidar.</p>' : ''),
+            (Mon.inherited(m).length ? '<p class="md-note">🔒 Los movimientos heredados por Renacimiento no se pueden olvidar.</p>' : ''),
       closable: false,
       buttons: [
         ...m.moves.map((s, i) => {
           const om = DATA.MOVES[s.id];
           const c = DATA.TYPES[om.type].color;
           const pow = Battle.isDamaging(om) ? `POT ${Battle.powerLabel(om)}` : 'Estado';
-          const locked = s.id === m.inheritedMove;
+          const locked = Mon.isInherited(m, s.id);
           return {
             label: `${locked ? '🔒 ' : ''}${esc(om.name)}<small>${DATA.TYPES[om.type].name} · ${pow} · PP ${s.pp}/${om.pp}${locked ? ' · heredado' : ''}</small>`,
             value: i,
@@ -2422,9 +3041,10 @@ const Progress = {
       UI.renderMoves();
       await UI.say(`1, 2 y... ¡Puf! ${name} ha olvidado ${oldName}.`);
       await UI.say(`¡Y ha aprendido ${mv.name}!`);
-    } else {
-      await UI.say(`${name} no ha aprendido ${mv.name}.`);
+      return true;
     }
+    await UI.say(`${name} no ha aprendido ${mv.name}.`);
+    return false;
   },
 
   async checkEvolution(m) {
@@ -2432,10 +3052,8 @@ const Progress = {
     while (sp.evolvesTo && DATA.POKEDEX[sp.evolvesTo] && sp.evolveLevel && m.level >= sp.evolveLevel && m.hp > 0) {
       const to = sp.evolvesTo;
       await UI.evolution(m, to);
-      const oldMax = m.stats.hp;
       m.speciesId = to;
-      Mon.calcStats(m);
-      m.hp = Math.min(m.stats.hp, m.hp + (m.stats.hp - oldMax));
+      Mon.refreshStats(m);
       Team.markCaught(to, m);
       if (m === Team.displayed()) {
         UI.renderPlayer();
@@ -2450,6 +3068,46 @@ const Progress = {
 /* =====================================================================
    13. GYM — gimnasios, medallas y desbloqueos
    ===================================================================== */
+/* Equipo rival a partir de los datos (movimientos propios o por nivel) */
+function trainerTeam(list, zone, levelOffset = 0) {
+  return list.map((t) => Mon.create(t.species, t.level + levelOffset, { moves: t.moves, dvs: C.trainerDVs, zone }));
+}
+
+function teamPreview(list) {
+  return list.map((t) => {
+    const sp = DATA.POKEDEX[t.species];
+    return `<div class="gym-mon"><img src="${Mon.spriteUrl(t.species)}" alt="" draggable="false"><b>${esc(sp.name)}</b><span class="num">Nv ${t.level}</span></div>`;
+  }).join('');
+}
+
+/* Prepara el combate contra un entrenador y lo presenta */
+async function startTrainerBattle(trainer, banner, introLine) {
+  let lead = Team.lead();
+  if (!lead || lead.hp <= 0) return false;
+  trainer.team.forEach((m) => Team.markSeen(m.speciesId));
+  trainer.idx = 0;
+  State.battle = {
+    player: Battle.fighter(lead, 'player'),
+    foe: Battle.fighter(trainer.team[0], 'foe'),
+    participants: new Set([lead.uid]),
+    trainer,
+    turn: 0, runs: 0, over: false, payday: 0
+  };
+  UI.setArenaTheme(banner.theme);
+  UI.els.idleHint.hidden = true;
+  Sfx.gymIntro();
+  buzz([40, 60, 40]);
+  await UI.trainerBanner(banner);
+  await UI.say(introLine, 1700);
+  UI.enterBattle();
+  await UI.foeEnter();
+  await UI.say(`¡${Battle.trainerLabel(trainer)} saca a ${Mon.name(trainer.team[0])}!`);
+  if (lead.isShiny) UI.sparkle('player', 1);
+  await UI.say(`¡Adelante, ${Mon.name(lead)}!`, 360);
+  await Battle.onEnter(State.battle.player);
+  return true;
+}
+
 const Gym = {
   unlocked(id) {
     const g = DATA.GYMS[id];
@@ -2458,28 +3116,25 @@ const Gym = {
   won(id) { return !!State.save.badges[DATA.GYMS[id].badge]; },
   zoneUnlocked(id) {
     const z = DATA.ZONES[id];
-    return !z.requires || !!State.save.badges[z.requires];
+    if (!z.requires) return true;
+    if (z.requires === 'champion') return !!State.save.champion;
+    return !!State.save.badges[z.requires];
   },
   reward(id) {
     const g = DATA.GYMS[id];
     return this.won(id) ? Math.round(g.reward * C.gymRematchMoneyMult) : g.reward;
   },
 
-  /* Ficha previa al combate */
   async confirm(id) {
     const g = DATA.GYMS[id];
     const won = this.won(id);
-    const team = g.team.map((t) => {
-      const sp = DATA.POKEDEX[t.species];
-      return `<div class="gym-mon"><img src="${Mon.spriteUrl(t.species)}" alt="" draggable="false"><b>${esc(sp.name)}</b><span>Nv ${t.level}</span></div>`;
-    }).join('');
     return Modal.confirm(
       `🏟 GIMNASIO DE ${esc(g.city.toUpperCase())}`,
       `<div class="gym-head" style="--gc:${DATA.TYPES[g.type].color}">${UI.medalSvg(g.badge, true, 44)}` +
         `<div><b>Líder ${esc(g.leader)}</b><small>Tipo ${esc(DATA.TYPES[g.type].name)} · ${esc(DATA.BADGES[g.badge].name)}${won ? ' ✓' : ''}</small></div></div>` +
-      `<div class="gym-team">${team}</div>` +
+      `<div class="gym-team">${teamPreview(g.team)}</div>` +
       '<ul class="gym-rules"><li>⛔ No se puede huir ni capturar.</li><li>⚔ El Líder saca a su siguiente Pokémon al vencer al anterior.</li>' +
-        `<li>💰 Premio: <b>${money(this.reward(id))}</b>${won ? ' (revancha)' : ` + ${esc(DATA.BADGES[g.badge].name)}`}</li>` +
+        `<li>💰 Premio: <b class="num">${money(this.reward(id))}</b>${won ? ' (revancha)' : ` + ${esc(DATA.BADGES[g.badge].name)}`}</li>` +
         (!won ? `<li>🗺 Desbloquea: <b>${esc(DATA.ZONES[g.unlocks].name)}</b></li>` : '') + '</ul>',
       won ? '🏟 ¡Revancha!' : '🏟 ¡Retar al Líder!', 'Ahora no'
     );
@@ -2492,43 +3147,25 @@ const Gym = {
     Sfx.menu();
     const ok = await this.confirm(id);
     if (!ok) return;
-    let lead = Team.lead();
-    if (!lead || lead.hp <= 0) { Team.healAll(); lead = Team.lead(); }
+    if (!Team.lead() || Team.lead().hp <= 0) Team.healAll();
     State.busy = true;
     UI.refresh();
-
-    const team = g.team.map((t) => Mon.create(t.species, t.level, { moves: t.moves, dvs: C.trainerDVs, zone: 'gym' }));
-    team.forEach((m) => Team.markSeen(m.speciesId));
-    State.battle = {
-      player: Battle.fighter(lead, 'player'),
-      foe: Battle.fighter(team[0], 'foe'),
-      participants: new Set([lead.uid]),
-      trainer: { gymId: id, team, idx: 0 },
-      turn: 0, runs: 0, over: false, payday: 0
-    };
+    const trainer = { kind: 'gym', id, name: g.leader, team: trainerTeam(g.team, 'gym'), idx: 0 };
     State.save.stats.gymBattles++;
-
-    UI.setArenaTheme('gym-' + g.theme);
-    UI.els.idleHint.hidden = true;
-    Sfx.gymIntro();
-    buzz([40, 60, 40]);
-    await UI.gymBanner(g);
-    await UI.say(`${g.leader}: «${this.won(id) ? g.rematch : g.intro}»`, 1700);
-    UI.enterBattle();
-    await UI.foeEnter();
-    await UI.say(`¡El Líder ${g.leader} saca a ${Mon.name(team[0])}!`);
-    if (lead.isShiny) UI.sparkle('player', 1);
-    await UI.say(`¡Adelante, ${Mon.name(lead)}!`, 360);
+    await startTrainerBattle(trainer, {
+      theme: 'gym-' + g.theme, color: DATA.TYPES[g.type].color, icon: UI.medalSvg(g.badge, true, 40),
+      kicker: `LÍDER DE GIMNASIO · ${g.city.toUpperCase()}`, name: g.leader.toUpperCase(), sub: `Especialista en tipo ${DATA.TYPES[g.type].name}`
+    }, `${g.leader}: «${this.won(id) ? g.rematch : g.intro}»`);
     State.busy = false;
     UI.refresh();
-    UI.note(`¿Qué debería hacer ${Mon.name(lead)}?`);
+    UI.note(`¿Qué debería hacer ${Mon.name(State.battle.player.mon)}?`);
   },
 
   async victory(B) {
-    const id = B.trainer.gymId;
+    const id = B.trainer.id;
     const g = DATA.GYMS[id];
     const first = !this.won(id);
-    const reward = this.reward(id);
+    const reward = Math.round(this.reward(id) * Battle.moneyMult(B));
     Sfx.fanfare();
     buzz([60, 40, 60, 40, 200]);
     await UI.say(`¡Has derrotado al Líder ${g.leader}!`, 900);
@@ -2551,6 +3188,8 @@ const Gym = {
   async badgeCeremony(id) {
     const g = DATA.GYMS[id];
     const b = DATA.BADGES[g.badge];
+    const z = DATA.ZONES[g.unlocks];
+    const leagueNow = g.badge === DATA.LEAGUE.requires;
     Sfx.badge();
     buzz([40, 40, 40, 40, 300]);
     await Modal.open({
@@ -2559,19 +3198,334 @@ const Gym = {
       html:
         `<div class="badge-big" style="--gc:${b.color}">${UI.medalSvg(g.badge, true, 112)}</div>` +
         `<p class="badge-name">¡Has conseguido la <b>${esc(b.name)}</b>!</p>` +
-        `<div class="unlock-card">🗺 <span>Nueva zona desbloqueada:<b>${esc(DATA.ZONES[g.unlocks].icon)} ${esc(DATA.ZONES[g.unlocks].name)}</b><small>${esc(DATA.ZONES[g.unlocks].levels)}</small></span></div>`,
+        `<div class="unlock-card">🗺 <span>Nueva zona desbloqueada:<b>${esc(z.icon)} ${esc(z.name)}</b><small class="num">${esc(z.levels)}</small></span></div>` +
+        (leagueNow ? `<div class="unlock-card league">🏆 <span>¡Ya puedes desafiar a la<b>${esc(DATA.LEAGUE.name)}</b><small>Desde ${esc(z.name)}</small></span></div>` : ''),
       buttons: [{ label: '¡Genial!', value: true, cls: 'primary' }]
     });
   }
 };
 
 /* =====================================================================
-   14. REBIRTH — Guardería de Renacimiento (Prestigio ★)
+   14. LEAGUE — Alto Mando y Campeón (5 combates seguidos)
+   ===================================================================== */
+const League = {
+  unlocked() { return !!State.save.badges[DATA.LEAGUE.requires]; },
+  member(i) { return DATA.LEAGUE.members[i]; },
+
+  async start() {
+    if (State.busy || State.battle || State.league || !this.unlocked()) return;
+    Sfx.menu();
+    const L = DATA.LEAGUE;
+    const total = L.members.reduce((s, m) => s + m.reward, 0) + (State.save.champion ? 0 : C.championBonus);
+    const html =
+      `<div class="league-head">🏆<div><b>${esc(L.name)}</b><small>${esc(L.place)} · ${L.members.length} combates seguidos</small></div></div>` +
+      '<div class="league-list">' + L.members.map((m, i) =>
+        `<div class="league-row" style="--gc:${DATA.TYPES[m.type].color}"><i class="num">${i + 1}</i>` +
+        `<img src="${Mon.spriteUrl(m.team[m.team.length - 1].species)}" alt="" draggable="false">` +
+        `<span><b>${esc(m.name)}</b><small>${esc(m.title)} · ${DATA.TYPES[m.type].name}</small></span>` +
+        `<em class="num">Nv ${Math.min(...m.team.map((t) => t.level))}-${Math.max(...m.team.map((t) => t.level))}</em></div>`).join('') + '</div>' +
+      '<ul class="gym-rules"><li>⛔ Sin huida, sin capturas y <b>sin Centro Pokémon</b> entre combates.</li>' +
+      '<li>🎒 Puedes usar la Mochila (Pociones, Revivir…) y reorganizar el equipo entre combates.</li>' +
+      '<li>🏳 Si te retiras o pierdes, vuelves a empezar desde Lorelei.</li>' +
+      `<li>💰 Premios: hasta <b class="num">${money(total)}</b>${State.save.champion ? ' (revancha repetible)' : ' + Cueva Celeste'}</li></ul>` +
+      (Team.party.some((m) => Mon.needsHeal(m)) ? '<p class="md-note warn">⚠ Tu equipo no está al 100 %. Pasa antes por el Centro Pokémon.</p>' : '');
+    const ok = await Modal.confirm('🏆 MESETA AÑIL', html, '🏆 ¡Comenzar!', 'Ahora no');
+    if (!ok) return;
+    State.league = { idx: 0, earned: 0 };
+    UI.applyZone();
+    UI.refresh();
+    await this.fightNext();
+  },
+
+  async fightNext() {
+    const Ls = State.league;
+    if (!Ls || State.busy || State.battle) return;
+    if (!Team.alive().length) { Sfx.error(); return; }
+    const m = this.member(Ls.idx);
+    State.busy = true;
+    UI.refresh();
+    const trainer = { kind: 'league', id: Ls.idx, name: m.name, title: m.title, champion: !!m.champion, team: trainerTeam(m.team, 'league'), idx: 0 };
+    await startTrainerBattle(trainer, {
+      theme: 'league', color: DATA.TYPES[m.type].color, cls: m.champion ? 'champion' : '',
+      icon: `<span class="gb-icon">${m.champion ? '👑' : '🏆'}</span>`,
+      kicker: m.champion ? 'CAMPEÓN DE LA LIGA POKÉMON' : `ALTO MANDO · ${Ls.idx + 1}/${DATA.LEAGUE.members.length - 1}`,
+      name: m.name.toUpperCase(), sub: m.champion ? 'El entrenador más fuerte de Kanto' : `Especialista en tipo ${DATA.TYPES[m.type].name}`
+    }, `${m.name}: «${m.intro}»`);
+    State.busy = false;
+    UI.refresh();
+    UI.note(`¿Qué debería hacer ${Mon.name(State.battle.player.mon)}?`);
+  },
+
+  async victory(B) {
+    const Ls = State.league;
+    const m = this.member(B.trainer.id);
+    const reward = Math.round(m.reward * (State.save.champion ? C.leagueRematchMoneyMult : 1) * Battle.moneyMult(B));
+    Sfx.fanfare();
+    buzz([60, 40, 60, 40, 200]);
+    await UI.say(`¡Has derrotado a ${m.name}!`, 900);
+    await UI.say(`${m.name}: «${m.defeat}»`, 1500);
+    State.save.money = Math.min(C.maxMoney, State.save.money + reward);
+    State.save.stats.wins++;
+    Sfx.coins();
+    UI.renderMoney();
+    UI.floatText('player', `+${money(reward)}`, 'money', -10);
+    await UI.say(`¡Has recibido ${money(reward)}!`, 800);
+    if (!Ls) return;
+    Ls.earned += reward;
+    Ls.idx++;
+    if (Ls.idx >= DATA.LEAGUE.members.length) {
+      State.league = null;
+      await this.champion();
+    } else {
+      const next = this.member(Ls.idx);
+      await UI.say(`La puerta se abre... ¡${next.title} ${next.name} te espera!`, 900);
+    }
+  },
+
+  async champion() {
+    const first = !State.save.champion;
+    State.save.champion = true;
+    State.save.stats.leagueWins++;
+    if (first) {
+      State.save.money = Math.min(C.maxMoney, State.save.money + C.championBonus);
+      UI.renderMoney();
+    }
+    Save.write();
+    Sfx.badge();
+    buzz([40, 40, 40, 40, 300]);
+    const cave = DATA.ZONES.ceruleancave;
+    await Modal.open({
+      title: '👑 ¡CAMPEÓN DE LA LIGA!',
+      closable: false,
+      html:
+        '<div class="badge-big champ">👑</div>' +
+        `<p class="badge-name">¡Has entrado en el <b>Salón de la Fama</b>!${first ? '' : ` (victoria nº ${State.save.stats.leagueWins})`}</p>` +
+        `<div class="hof">${Team.party.map((p) => `<img src="${Mon.sprite(p)}" alt="" draggable="false">`).join('')}</div>` +
+        (first ? `<p class="md-note num">Bonus de Campeón: +${money(C.championBonus)}</p>` +
+          `<div class="unlock-card">💠 <span>Nueva zona desbloqueada:<b>${esc(cave.name)}</b><small class="num">${esc(cave.levels)} · pisos sin fin</small></span></div>` : ''),
+      buttons: [{ label: '¡Increíble!', value: true, cls: 'primary' }]
+    });
+  },
+
+  fail() {
+    if (!State.league) return;
+    State.league = null;
+    UI.applyZone();
+  },
+
+  async quit() {
+    if (!State.league || State.busy || State.battle) return;
+    const ok = await Modal.confirm('🏳 ¿Retirarse?', '<p>Si abandonas ahora tendrás que empezar la Liga desde el principio. Los premios ganados se conservan.</p>', 'Retirarme', 'Seguir');
+    if (!ok) return;
+    this.fail();
+    UI.refresh();
+    UI.note('Has abandonado la Meseta Añil. ¡Vuelve cuando estés listo!');
+  }
+};
+
+/* =====================================================================
+   15. CAVE — Cueva Celeste con pisos de dificultad
+   ===================================================================== */
+const Cave = {
+  offset(floor = State.save.cave.floor) { return (floor - 1) * C.caveLevelPerFloor; },
+  lootMult(floor = State.save.cave.floor) { return 1 + C.caveLootPerFloor * (floor - 1); },
+  levelsLabel(floor = State.save.cave.floor) {
+    const enc = DATA.ZONES.ceruleancave.encounters;
+    const lo = Math.min(...enc.map((e) => e.min)) + this.offset(floor);
+    const hi = Math.max(...enc.map((e) => e.max)) + this.offset(floor);
+    return `Nv ${lo}-${hi}`;
+  },
+  setFloor(delta) {
+    const c = State.save.cave;
+    const next = clamp(c.floor + delta, 1, c.maxFloor);
+    if (next === c.floor) { Sfx.error(); return; }
+    c.floor = next;
+    Sfx.menu();
+    Save.write();
+    UI.applyZone();
+    UI.note(`Piso ${next} de la Cueva Celeste · ${this.levelsLabel()} · botín x${this.lootMult().toFixed(1)}`);
+  },
+  async onWin() {
+    const c = State.save.cave;
+    c.wins[c.floor] = (c.wins[c.floor] || 0) + 1;
+    if (c.floor === c.maxFloor && c.wins[c.floor] >= C.caveWinsToUnlock && c.maxFloor < C.caveMaxFloor) {
+      c.maxFloor++;
+      Sfx.badge();
+      await UI.say(`💠 ¡Has encontrado la escalera al Piso ${c.maxFloor}! (${this.levelsLabel(c.maxFloor)})`, 1100);
+    }
+  }
+};
+
+/* =====================================================================
+   16. RAID — incursiones contra jefes Alfa gigantes
+   ===================================================================== */
+const Raid = {
+  boss() {
+    if (!DATA.POKEDEX[State.save.raidBoss]) State.save.raidBoss = pick(DATA.RAID_BOSSES);
+    return State.save.raidBoss;
+  },
+  level() { return clamp(Team.topLevel() + C.raid.levelOffset, C.raid.minLevel, C.raid.maxLevel); },
+  rotate() {
+    const cur = State.save.raidBoss;
+    const pool = DATA.RAID_BOSSES.filter((id) => id !== cur);
+    State.save.raidBoss = pick(pool);
+  },
+
+  async start() {
+    if (State.busy || State.battle || !Team.alive().length) return;
+    if (State.save.money < C.raid.entry) { Sfx.error(); UI.note('No tienes suficiente dinero para la entrada.'); return; }
+    State.save.money -= C.raid.entry;
+    State.busy = true;
+    UI.refresh();
+    const level = this.level();
+    const boss = Mon.create(this.boss(), level, { alpha: true, shiny: chance(C.shinyChance), dvs: { atk: 15, def: 15, spd: 15, spc: 15 }, zone: 'raid' });
+    boss.stats.hp *= C.raid.hpMult;
+    boss.hp = boss.stats.hp;
+    Team.markSeen(boss.speciesId);
+    State.save.stats.alphaSeen++;
+    const lead = Team.lead();
+    State.battle = {
+      player: Battle.fighter(lead, 'player'),
+      foe: Battle.fighter(boss, 'foe'),
+      participants: new Set([lead.uid]),
+      raid: { species: boss.speciesId, level },
+      turn: 0, runs: 0, over: false, payday: 0
+    };
+    UI.setArenaTheme('raid');
+    UI.els.idleHint.hidden = true;
+    Sfx.epic();
+    buzz([120, 60, 120, 60, 260]);
+    await UI.trainerBanner({
+      color: '#ff3b3b', cls: 'raid', icon: '<span class="gb-icon">💀</span>',
+      kicker: 'INCURSIÓN · JEFE ALFA GIGANTE', name: Mon.name(boss).toUpperCase(), sub: `Nv ${level} · PS x${C.raid.hpMult}`
+    });
+    UI.enterBattle();
+    UI.shake(true);
+    await UI.foeEnter();
+    UI.floatText('foe', '¡ALFA!', 'tag', -20);
+    if (boss.isShiny) { Sfx.shiny(); UI.sparkle('foe'); }
+    await UI.say(`¡${Mon.name(boss)} jefe ruge con furia!`, 900);
+    await UI.say(`¡Adelante, ${Mon.name(lead)}!`, 360);
+    await Battle.onEnter(State.battle.player);
+    State.busy = false;
+    UI.refresh();
+    UI.note(`¿Qué debería hacer ${Mon.name(lead)}?`);
+  },
+
+  async victory(B) {
+    const boss = B.foe.mon;
+    const R = C.raid;
+    State.save.stats.wins++;
+    State.save.stats.raidsWon++;
+    Sfx.fanfare();
+    buzz([60, 40, 60, 40, 200]);
+    await UI.say(`¡Has derrotado al jefe ${Mon.name(boss)}!`, 900);
+
+    // Botín
+    const cash = Math.round((R.moneyBase + boss.level * R.moneyPerLevel) * Battle.moneyMult(B));
+    const candies = rand(R.candies[0], R.candies[1]);
+    const loot = [`<li>💰 <b class="num">${money(cash)}</b></li>`, `<li>${UI.itemIcon('rarecandy', 'xs')} Caramelo Raro <b class="num">x${candies}</b></li>`];
+    State.save.money = Math.min(C.maxMoney, State.save.money + cash);
+    Items.give('rarecandy', candies);
+    if (chance(R.tmChance)) {
+      const tm = pick(Object.keys(DATA.TMS));
+      State.save.tms[tm] = (State.save.tms[tm] || 0) + 1;
+      loot.push(`<li>💿 MT <b>${esc(DATA.MOVES[DATA.TMS[tm].move].name)}</b></li>`);
+    }
+    if (chance(R.stoneChance)) {
+      const stone = pick(Object.keys(DATA.ITEMS).filter((id) => DATA.ITEMS[id].kind === 'evo'));
+      Items.give(stone);
+      loot.push(`<li>${UI.itemIcon(stone, 'xs')} <b>${esc(DATA.ITEMS[stone].name)}</b></li>`);
+    }
+    if (chance(R.serumChance)) {
+      Items.give('alphaserum');
+      loot.push(`<li>${UI.itemIcon('alphaserum', 'xs')} <b>¡Suero Alfa!</b></li>`);
+    }
+    Sfx.coins();
+    UI.renderMoney();
+    Save.write();
+    await Modal.open({
+      title: '💀 ¡INCURSIÓN SUPERADA!',
+      closable: false,
+      html: `<p>Botín conseguido:</p><ul class="loot-list">${loot.join('')}</ul>`,
+      buttons: [{ label: '¡Genial!', value: true, cls: 'primary' }]
+    });
+
+    // Intento de captura especial
+    const balls = Object.keys(DATA.ITEMS).filter((id) => DATA.ITEMS[id].kind === 'ball' && Items.has(id));
+    let ballId = null;
+    if (balls.length) {
+      ballId = await Modal.open({
+        title: '🎯 INTENTO ESPECIAL',
+        closable: false,
+        html: `<p>¡El jefe está agotado! Tienes <b>un único intento</b> para capturarlo.</p>` +
+              `<div class="raid-catch"><img src="${Mon.sprite(boss)}" alt="" draggable="false"><span>${esc(Mon.name(boss))} ${UI.variantBadges(boss)}<small class="num">Nv ${boss.level}</small></span></div>`,
+        buttons: [
+          ...balls.map((id) => ({ label: `${UI.itemIcon(id, 'xs')} ${esc(DATA.ITEMS[id].name)}<small class="num">${R.catchChance[id] || 10}% · tienes ${State.save.bag[id]}</small>`, value: id })),
+          { label: 'Dejarlo marchar', value: null, cls: 'ghost' }
+        ]
+      });
+    } else {
+      await UI.say('No te quedan Balls para intentar capturarlo...');
+    }
+    if (ballId) {
+      UI.els.foeSprite.classList.remove('fainted');
+      boss.hp = Math.max(1, Math.floor(boss.stats.hp * 0.05));
+      UI.renderFoe();
+      await UI.foeEnter();
+      const ok = await Capture.throwBall(ballId, { p: (R.catchChance[ballId] || 10) / 100, noEnd: true });
+      if (!ok) {
+        await UI.faint('foe');
+        await UI.say(`${Mon.name(boss)} ha desaparecido...`);
+      }
+    } else {
+      await UI.say(`${Mon.name(boss)} se aleja...`);
+    }
+    this.rotate();
+  }
+};
+
+/* =====================================================================
+   17. GACHA — huevos del Casino de Ciudad Azulona
+   ===================================================================== */
+const Gacha = {
+  async buy(eggId) {
+    const egg = DATA.EGGS[eggId];
+    if (!egg || State.save.money < egg.price) { Sfx.error(); return false; }
+    State.save.money -= egg.price;
+    UI.renderMoney();
+    const legendary = !!egg.legendPool && chance(egg.legendary || 0);
+    const speciesId = legendary ? pick(egg.legendPool) : pick(egg.pool);
+    const shiny = chance(egg.shiny);
+    const alpha = chance(egg.alpha);
+    const level = C.starterLevel;
+    const m = Mon.create(speciesId, level, { shiny, alpha, zone: 'casino' });
+    m.caughtBall = 'pokeball';
+    Team.markCaught(speciesId, m);
+    const dest = Team.add(m);
+    State.save.stats.eggs++;
+    if (shiny) State.save.stats.shinySeen++;
+    if (alpha) State.save.stats.alphaSeen++;
+    Save.write();
+    await UI.gachaAnim({
+      eggName: egg.name, color: egg.color, spot: egg.spot, spotDark: egg.spotDark,
+      pool: legendary ? egg.legendPool.concat(egg.pool) : egg.pool,
+      speciesId, shiny, alpha, legendary, level, dest
+    });
+    UI.renderPlayer();
+    UI.refresh();
+    return true;
+  }
+};
+
+/* =====================================================================
+   18. REBIRTH — Guardería de Renacimiento (Prestigio ★)
    ===================================================================== */
 const Rebirth = {
-  async perform(m, moveId) {
+  async perform(m, moveIds) {
     const baseId = Mon.baseSpecies(m.speciesId);
     const becameShiny = !m.isShiny && chance(C.rebirthShinyChance);
+    const becameAlpha = !m.isAlpha && chance(C.rebirthAlphaChance);
     const oldName = Mon.name(m);
     const newName = m.nickname || DATA.POKEDEX[baseId].name;
     const stars = (m.rebirths || 0) + 1;
@@ -2579,21 +3533,22 @@ const Rebirth = {
     await UI.rebirthAnim({
       fromUrl: Mon.sprite(m, false),
       toUrl: Mon.spriteUrl(baseId, false, m.isShiny || becameShiny),
-      oldName, newName, stars, becameShiny,
-      moveName: DATA.MOVES[moveId].name
+      oldName, newName, stars, becameShiny, becameAlpha,
+      moveName: moveIds.map((id) => DATA.MOVES[id].name).join(' y ')
     });
 
-    // Efecto del renacimiento
     m.rebirths = stars;
-    m.inheritedMove = moveId;
+    m.inheritedMoves = moveIds.slice(0, m.inheritSlots || 1);
+    m.inheritedMove = m.inheritedMoves[0] || null;
     m.speciesId = baseId;
     m.level = C.rebirthLevel;
     m.exp = Mon.expFor(m, m.level);
     m.evs = { hp: 0, atk: 0, def: 0, spd: 0, spc: 0 };
     if (becameShiny) m.isShiny = true;
-    const natural = Mon.movesAt(baseId, m.level).filter((id) => id !== moveId);
-    m.moves = [moveId, ...natural].slice(0, 4).map((id) => ({ id, pp: DATA.MOVES[id].pp }));
-    Mon.calcStats(m);
+    if (becameAlpha) m.isAlpha = true;
+    const natural = Mon.movesAt(baseId, m.level).filter((id) => !m.inheritedMoves.includes(id));
+    m.moves = [...m.inheritedMoves, ...natural].slice(0, 4).map((id) => ({ id, pp: DATA.MOVES[id].pp }));
+    Mon.calcStats(m);          // las vitaminas, el objeto y el talento se conservan
     Mon.healFull(m);
 
     State.save.stats.rebirths++;
@@ -2607,7 +3562,7 @@ const Rebirth = {
 };
 
 /* =====================================================================
-   15. MENUS — Mochila, Poké Tienda, Equipo / PC, Mapa, Guardería y Pokédex
+   19. MENUS — Mochila, Tienda, Equipo / PC, Mapa, Guardería, Pokédex y Ciudad
    ===================================================================== */
 const Menus = {
   /* ---------- Fila de Pokémon reutilizable ---------- */
@@ -2617,25 +3572,28 @@ const Menus = {
     return `<button type="button" class="mon-row ${m.hp <= 0 ? 'is-fainted' : ''} ${opts.active ? 'active' : ''}" data-i="${i}" ${opts.src ? `data-src="${opts.src}"` : ''} ${opts.disabled ? 'disabled' : ''}>` +
       `<img src="${Mon.sprite(m, false)}" alt="" class="${m.isAlpha ? 'alpha' : ''}" draggable="false">` +
       '<span class="mr-main">' +
-        `<span class="mr-top"><b>${esc(Mon.name(m))}</b>${UI.variantBadges(m)}${m.rebirths > 0 ? `<span class="mr-star">★${m.rebirths}</span>` : ''}<span class="mr-lv">Nv${m.level}</span></span>` +
+        `<span class="mr-top"><b>${esc(Mon.name(m))}</b>${UI.variantBadges(m)}${m.rebirths > 0 ? `<span class="mr-star">★${m.rebirths}</span>` : ''}` +
+        `${m.talent ? `<span class="mr-tal" title="${esc(DATA.TALENTS[m.talent].name)}">${DATA.TALENTS[m.talent].icon}</span>` : ''}${UI.heldBadge(m)}<span class="mr-lv num">Nv${m.level}</span></span>` +
         `<span class="mr-hp"><span class="mini-track"><span class="mini-fill ${cls}" style="width:${(p * 100).toFixed(1)}%"></span></span>` +
-        `<span class="mr-hptxt">${m.hp}/${m.stats.hp}</span>${UI.statusBadge(m)}</span>` +
+        `<span class="mr-hptxt num">${m.hp}/${m.stats.hp}</span>${UI.statusBadge(m)}</span>` +
+        (opts.sub ? `<span class="mr-sub">${opts.sub}</span>` : '') +
       '</span>' +
       (opts.tag ? `<span class="mr-tag ${opts.tagCls || ''}">${opts.tag}</span>` : '') +
     '</button>';
   },
 
-  /* ---------- Elegir Pokémon objetivo (pociones) ---------- */
-  async pickTarget(title, filter) {
+  /* ---------- Elegir Pokémon objetivo ---------- */
+  async pickTarget(title, filter, sub = null, note = '') {
     const party = State.save.party;
     if (!party.some(filter)) {
       Sfx.error();
-      UI.note('Ningún Pokémon de tu equipo lo necesita ahora mismo.');
+      UI.note('Ningún Pokémon de tu equipo puede usarlo ahora mismo.');
       return null;
     }
     return Modal.open({
       title,
-      html: `<div class="mon-list">${party.map((m, i) => this.monRow(m, i, { disabled: !filter(m) })).join('')}</div>`,
+      html: (note ? `<p class="bag-hint">${note}</p>` : '') +
+        `<div class="mon-list">${party.map((m, i) => this.monRow(m, i, { disabled: !filter(m), sub: sub ? sub(m) : '' })).join('')}</div>`,
       buttons: [{ label: 'Cancelar', value: null, cls: 'ghost' }],
       onOpen: (box, close) => {
         $$('.mon-row', box).forEach((b) => b.addEventListener('click', () => { Sfx.menu(); close(+b.dataset.i); }));
@@ -2643,92 +3601,237 @@ const Menus = {
     });
   },
 
+  /* ---------- Pestañas deslizables (Tienda, Mochila, Ciudad) ---------- */
+  tabsHtml(tabs, active) {
+    return '<div class="tabs scroll-tabs" role="tablist">' + tabs.map((t) =>
+      `<button type="button" class="tab-btn ${t.id === active ? 'active' : ''}" data-tab="${t.id}" role="tab">${t.icon} ${esc(t.name)}</button>`).join('') + '</div>';
+  },
+  /* Panel horizontal con scroll-snap: se cambia de pestaña deslizando o tocando */
+  bindSwipeTabs(box, onChange) {
+    const pager = $('.pager', box);
+    const btns = $$('.scroll-tabs .tab-btn', box);
+    const pages = $$('.page', pager);
+    const setActive = (id) => {
+      btns.forEach((b) => b.classList.toggle('active', b.dataset.tab === id));
+      const ab = btns.find((b) => b.dataset.tab === id);
+      if (ab && ab.scrollIntoView) ab.scrollIntoView({ block: 'nearest', inline: 'center' });
+      if (onChange) onChange(id);
+    };
+    btns.forEach((b) => b.addEventListener('click', () => {
+      Sfx.menu();
+      const pg = pages.find((p) => p.dataset.tab === b.dataset.tab);
+      if (pg) pager.scrollTo({ left: pg.offsetLeft, behavior: 'smooth' });
+      setActive(b.dataset.tab);
+    }));
+    let t = null;
+    pager.addEventListener('scroll', () => {
+      clearTimeout(t);
+      t = setTimeout(() => {
+        const idx = Math.round(pager.scrollLeft / Math.max(1, pager.clientWidth));
+        const pg = pages[clamp(idx, 0, pages.length - 1)];
+        if (pg && !$(`.tab-btn.active[data-tab="${pg.dataset.tab}"]`, box)) setActive(pg.dataset.tab);
+      }, 90);
+    }, { passive: true });
+    return {
+      goto(id) {
+        const pg = pages.find((p) => p.dataset.tab === id);
+        if (pg) pager.scrollLeft = pg.offsetLeft;
+        setActive(id);
+      }
+    };
+  },
+
+  itemsOfTab(tab) { return Object.keys(DATA.ITEMS).filter((id) => DATA.ITEMS[id].tab === tab); },
+
   /* ---------- MOCHILA ---------- */
+  bagTab: 'balls',
   async openBag() {
     if (State.busy || !Team.hasTeam()) return;
     Sfx.menu();
     const B = State.battle;
     const inBattle = !!B && !B.over;
-    const trainer = inBattle && !!B.trainer;
+    const noBalls = inBattle && (!!B.trainer || !!B.raid);
     const bag = State.save.bag;
+
+    const usableNote = (id) => {
+      const it = DATA.ITEMS[id];
+      switch (it.kind) {
+        case 'ball':
+          if (noBalls) return [false, B.raid ? 'No se puede capturar a un jefe en pleno combate' : 'No se puede capturar al Pokémon de un entrenador'];
+          return [inBattle, inBattle ? (it.guaranteed ? 'Captura asegurada' : `Captura x${it.ratio}`) : 'Solo se usa en combate'];
+        case 'potion': return [true, `Cura ${it.heal} PS`];
+        case 'revive': return [true, `Reanima con el ${pct(it.ratio || C.reviveRatio)} de PS`];
+        default: return [!inBattle, inBattle ? 'Fuera de combate' : esc(it.desc)];
+      }
+    };
     const row = (id) => {
       const it = DATA.ITEMS[id];
       const n = bag[id] || 0;
-      const usable = n > 0 && (it.kind === 'ball' ? inBattle && !trainer : true);
-      const note = it.kind === 'ball'
-        ? (trainer ? 'No se puede capturar al Pokémon de un Líder' : inBattle ? `Captura x${it.ratio}` : 'Solo se usa en combate')
-        : `Cura ${it.heal} PS`;
-      return `<button type="button" class="item-row" data-id="${id}" ${usable ? '' : 'disabled'}>` +
-        `<img src="${itemSprite(id)}" alt="" draggable="false">` +
+      const [ok, note] = usableNote(id);
+      return `<button type="button" class="item-row" data-id="${id}" ${ok && n > 0 ? '' : 'disabled'}>` +
+        UI.itemIcon(id) +
         `<span class="ir-main"><b>${esc(it.name)}</b><small>${note}</small></span>` +
-        `<span class="ir-count">x${n}</span></button>`;
+        `<span class="ir-count num">x${n}</span></button>`;
     };
-    const ids = Object.keys(DATA.ITEMS);
-    const balls = ids.filter((id) => DATA.ITEMS[id].kind === 'ball');
-    const meds = ids.filter((id) => DATA.ITEMS[id].kind === 'potion');
-    const html =
-      (inBattle ? '<p class="bag-hint">Usar un objeto gasta tu turno.</p>' : '') +
-      `<h3 class="sec-title">POKÉ BALLS</h3><div class="item-list">${balls.map(row).join('')}</div>` +
-      `<h3 class="sec-title">MEDICINAS</h3><div class="item-list">${meds.map(row).join('')}</div>`;
+    const tmIds = Object.keys(State.save.tms).filter((id) => State.save.tms[id] > 0);
+    const tabs = DATA.SHOP_TABS.concat([{ id: 'tms', name: 'MTs', icon: '💿' }]);
+    const pages = tabs.map((t) => {
+      let body;
+      if (t.id === 'tms') {
+        body = tmIds.length
+          ? tmIds.map((id) => {
+            const mv = DATA.MOVES[DATA.TMS[id].move];
+            return `<div class="item-row static"><span class="item-ico"><i>💿</i></span><span class="ir-main"><b>MT ${esc(mv.name)}</b>` +
+              `<small>${DATA.TYPES[mv.type].name} · POT ${Battle.powerLabel(mv)} · úsala en el Tutor de la Ciudad</small></span><span class="ir-count num">x${State.save.tms[id]}</span></div>`;
+          }).join('')
+          : '<p class="empty-note">No tienes MTs. ¡Consíguelas en las Incursiones!</p>';
+      } else {
+        const ids = this.itemsOfTab(t.id);
+        const owned = ids.filter((id) => (bag[id] || 0) > 0);
+        body = owned.length ? owned.map(row).join('') : '<p class="empty-note">No tienes objetos de este tipo. Pásate por la Tienda.</p>';
+      }
+      return `<section class="page" data-tab="${t.id}"><div class="item-list">${body}</div></section>`;
+    }).join('');
 
+    if (inBattle) this.bagTab = (noBalls || this.bagTab === 'meds') ? 'meds' : 'balls';
+    const lures = State.save.lures;
     const res = await Modal.open({
       title: '🎒 MOCHILA',
-      html,
+      html: (inBattle ? '<p class="bag-hint">Usar un objeto gasta tu turno.</p>' : '') +
+        (lures.rare + lures.alpha + lures.shiny > 0 ? `<p class="bag-hint">Cebos activos: ${lures.rare ? `🌟 ${lures.rare} ` : ''}${lures.alpha ? `🔴 ${lures.alpha} ` : ''}${lures.shiny ? `✦ ${lures.shiny}` : ''}</p>` : '') +
+        this.tabsHtml(tabs, this.bagTab) + `<div class="pager">${pages}</div>`,
       buttons: [{ label: 'Cerrar', value: null, cls: 'ghost' }],
       onOpen: (box, close) => {
-        $$('.item-row', box).forEach((b) => b.addEventListener('click', () => { Sfx.menu(); close(b.dataset.id); }));
+        const tabsCtl = this.bindSwipeTabs(box, (id) => { this.bagTab = id; });
+        tabsCtl.goto(this.bagTab);
+        $$('.item-row[data-id]', box).forEach((b) => b.addEventListener('click', () => { Sfx.menu(); close(b.dataset.id); }));
       }
     });
     if (!res) return;
-    const it = DATA.ITEMS[res];
+    await this.useItem(res, inBattle, noBalls);
+  },
 
-    if (it.kind === 'ball') {
-      if (inBattle && !trainer) await Game.battleAction({ kind: 'item', item: res });
-      return;
-    }
-    const idx = await this.pickTarget(`¿EN QUIÉN USAR ${esc(it.name.toUpperCase())}?`, (m) => m.hp > 0 && m.hp < m.stats.hp);
-    if (idx === null || idx === undefined) return;
-    if (inBattle) {
-      await Game.battleAction({ kind: 'item', item: res, target: idx });
-    } else {
+  async useItem(id, inBattle, noBalls) {
+    const it = DATA.ITEMS[id];
+    const party = State.save.party;
+    const run = async (fn) => {
       State.busy = true;
       UI.refresh();
-      await Items.usePotion(res, idx);
-      Save.write();
-      State.busy = false;
-      UI.refresh();
+      try { await fn(); } finally {
+        Save.write();
+        State.busy = false;
+        UI.renderPlayer();
+        UI.refresh();
+      }
+    };
+    const title = (verb) => `¿${verb} ${esc(it.name.toUpperCase())}?`;
+    let idx;
+    switch (it.kind) {
+      case 'ball':
+        if (inBattle && !noBalls) await Game.battleAction({ kind: 'item', item: id });
+        return;
+      case 'potion':
+        idx = await this.pickTarget(title('EN QUIÉN USAR'), (m) => m.hp > 0 && m.hp < m.stats.hp);
+        if (idx === null || idx === undefined) return;
+        if (inBattle) await Game.battleAction({ kind: 'item', item: id, target: idx });
+        else await run(() => Items.usePotion(id, idx));
+        return;
+      case 'revive':
+        idx = await this.pickTarget(title('A QUIÉN REANIMAR CON'), (m) => m.hp <= 0);
+        if (idx === null || idx === undefined) return;
+        if (inBattle) await Game.battleAction({ kind: 'item', item: id, target: idx });
+        else await run(() => Items.useRevive(id, idx));
+        return;
+      case 'candy':
+        idx = await this.pickTarget(title('A QUIÉN DAR'), (m) => m.level < C.maxLevel, (m) => `Nv ${m.level} ➜ ${m.level + 1}`);
+        if (idx === null || idx === undefined) return;
+        await run(() => Items.useCandy(party[idx]));
+        return;
+      case 'serum':
+        idx = await this.pickTarget(title('A QUIÉN DAR'), (m) => !m.isAlpha, (m) => (m.isAlpha ? 'Ya es Alfa' : `+${pct(C.alphaStatMult - 1)} permanente`),
+          '⚠ El efecto es permanente y no se puede deshacer.');
+        if (idx === null || idx === undefined) return;
+        await run(() => Items.useSerum(party[idx]));
+        return;
+      case 'evo':
+        idx = await this.pickTarget(title('EN QUIÉN USAR'), (m) => !!Mon.evoTarget(m, id),
+          (m) => (Mon.evoTarget(m, id) ? `➜ ${DATA.POKEDEX[Mon.evoTarget(m, id)].name}` : 'No reacciona'));
+        if (idx === null || idx === undefined) return;
+        await run(() => Items.useStone(id, party[idx]));
+        return;
+      case 'held':
+        idx = await this.pickTarget(title('A QUIÉN EQUIPAR'), () => true,
+          (m) => (m.heldItem ? `Lleva: ${esc(DATA.ITEMS[m.heldItem].name)} (se devuelve a la Mochila)` : 'Sin objeto'));
+        if (idx === null || idx === undefined) return;
+        Items.equip(party[idx], id);
+        Save.write();
+        UI.refresh();
+        UI.note(`${Mon.name(party[idx])} ahora lleva ${it.name}.`);
+        return;
+      case 'lure': {
+        const left = State.save.lures[it.lure];
+        const ok = await Modal.confirm(`${it.icon} ${esc(it.name)}`, `<p>${esc(it.desc)}</p>` +
+          (left ? `<p class="md-note num">Ya tienes ${left} restantes: se sumarán ${C.lureDurations[it.lure]} más.</p>` : ''), '¡Activar!', 'Cancelar');
+        if (!ok) return;
+        Items.activateLure(id);
+        Save.write();
+        UI.refresh();
+        return;
+      }
+      case 'vitamin':
+        idx = await this.pickTarget(title('A QUIÉN DAR'), (m) => (m.vitamins[it.stat] || 0) < C.vitaminMax,
+          (m) => `${DATA.STAT_SHORT[it.stat]} ${m.vitamins[it.stat] || 0}/${C.vitaminMax} · +${pct(C.vitaminBonus * (m.vitamins[it.stat] || 0))}`);
+        if (idx === null || idx === undefined) return;
+        if (Items.useVitamin(id, party[idx])) {
+          Save.write();
+          UI.renderPlayer();
+          UI.refresh();
+          const m = party[idx];
+          UI.note(`¡${DATA.STAT_NAMES[it.stat].toUpperCase()} de ${Mon.name(m)} ha subido! (${m.vitamins[it.stat]}/${C.vitaminMax})`);
+        }
+        return;
+      default:
     }
   },
 
-  /* ---------- POKÉ TIENDA ---------- */
+  /* ---------- POKÉ TIENDA con pestañas ---------- */
+  shopTab: 'balls',
   async openShop() {
     if (State.busy || State.battle || !Team.hasTeam()) return;
     Sfx.menu();
-    const rows = Object.entries(DATA.ITEMS).map(([id, it]) =>
-      `<div class="shop-row" data-id="${id}">` +
-        `<img src="${itemSprite(id)}" alt="" draggable="false">` +
-        `<span class="ir-main"><b>${esc(it.name)}</b><small>${esc(it.desc)}</small>` +
-        `<span class="shop-meta"><span class="price">${money(it.price)}</span> · tienes <b class="owned">${State.save.bag[id] || 0}</b></span></span>` +
-        '<span class="shop-buy">' +
-          '<button type="button" class="buy-btn" data-q="1">+1</button>' +
-          '<button type="button" class="buy-btn" data-q="5">+5</button>' +
-        '</span>' +
-      '</div>').join('');
+    const pages = DATA.SHOP_TABS.map((t) => {
+      const rows = this.itemsOfTab(t.id).map((id) => {
+        const it = DATA.ITEMS[id];
+        return `<div class="shop-row" data-id="${id}">` +
+          UI.itemIcon(id) +
+          `<span class="ir-main"><b>${esc(it.name)}</b><small>${esc(it.desc)}</small>` +
+          `<span class="shop-meta"><span class="price num">${money(it.price)}</span> · tienes <b class="owned num">${State.save.bag[id] || 0}</b></span></span>` +
+          '<span class="shop-buy">' +
+            '<button type="button" class="buy-btn" data-q="1">+1</button>' +
+            '<button type="button" class="buy-btn" data-q="5">+5</button>' +
+          '</span>' +
+        '</div>';
+      }).join('');
+      return `<section class="page" data-tab="${t.id}"><div class="item-list">${rows}</div></section>`;
+    }).join('');
 
     await Modal.open({
       title: '🛒 POKÉ TIENDA',
-      html: `<div class="shop-money">Tienes <b id="shopMoney">${money(State.save.money)}</b></div>` +
-            `<div class="item-list">${rows}</div><div id="shopMsg" class="set-msg"></div>`,
+      html: `<div class="shop-money">Tienes <b id="shopMoney" class="num">${money(State.save.money)}</b></div>` +
+            this.tabsHtml(DATA.SHOP_TABS, this.shopTab) + `<div class="pager">${pages}</div>` +
+            '<p class="swipe-hint">⇠ desliza para cambiar de sección ⇢</p><div id="shopMsg" class="set-msg"></div>',
       buttons: [{ label: 'Salir de la tienda', value: null, cls: 'ghost' }],
       onOpen: (box) => {
         const msg = $('#shopMsg', box);
+        const tabsCtl = this.bindSwipeTabs(box, (id) => { this.shopTab = id; });
+        tabsCtl.goto(this.shopTab);
         const update = () => {
           $('#shopMoney', box).textContent = money(State.save.money);
           $$('.shop-row', box).forEach((r) => {
             const id = r.dataset.id;
             $('.owned', r).textContent = State.save.bag[id] || 0;
             $$('.buy-btn', r).forEach((b) => {
-              b.disabled = State.save.money < DATA.ITEMS[id].price * +b.dataset.q || (State.save.bag[id] || 0) + +b.dataset.q > 999;
+              b.disabled = State.save.money < DATA.ITEMS[id].price * +b.dataset.q || (State.save.bag[id] || 0) + +b.dataset.q > C.stackMax;
             });
           });
         };
@@ -2738,7 +3841,7 @@ const Menus = {
           const cost = DATA.ITEMS[id].price * q;
           if (State.save.money < cost) { Sfx.error(); msg.textContent = 'No tienes suficiente dinero.'; msg.classList.add('err'); return; }
           State.save.money -= cost;
-          State.save.bag[id] = (State.save.bag[id] || 0) + q;
+          Items.give(id, q);
           Sfx.coin();
           buzz(15);
           msg.classList.remove('err');
@@ -2757,29 +3860,39 @@ const Menus = {
     UI.refresh();
   },
 
-  /* ---------- MAPA DE KANTO (zonas y gimnasios) ---------- */
+  /* ---------- MAPA DE KANTO ---------- */
   async openMap() {
     if (State.busy || State.battle || !Team.hasTeam()) return null;
     Sfx.menu();
+    const reqName = (r) => (r === 'champion' ? 'ser Campeón de la Liga' : DATA.BADGES[r].name);
     const rows = DATA.MAP.map((e) => {
       if (e.kind === 'zone') {
         const z = DATA.ZONES[e.id];
         const open = Gym.zoneUnlocked(e.id);
         const here = State.save.zone === e.id;
-        const sub = open ? `${esc(z.levels)} · ${esc(z.hint)}` : `🔒 Requiere ${esc(DATA.BADGES[z.requires].name)}`;
+        const lv = z.cave ? `Piso ${State.save.cave.floor}/${State.save.cave.maxFloor} · ${Cave.levelsLabel()}` : z.levels;
+        const sub = open ? `<span class="num">${esc(lv)}</span> · ${esc(z.hint)}` : `🔒 Requiere ${esc(reqName(z.requires))}`;
         return `<button type="button" class="map-row zone ${here ? 'here' : ''}" data-zone="${e.id}" ${open ? '' : 'disabled'}>` +
           `<span class="map-ico">${open ? z.icon : '🔒'}</span>` +
           `<span class="ir-main"><b>${esc(z.name)}</b><small>${sub}</small></span>` +
           (here ? '<span class="mr-tag">AQUÍ</span>' : '') + '</button>';
       }
+      if (e.kind === 'league') {
+        const open = League.unlocked();
+        const champ = State.save.champion;
+        return `<div class="map-row gym league ${champ ? 'won' : ''} ${open ? '' : 'locked'}">` +
+          `<span class="map-ico big">${champ ? '👑' : '🏆'}</span>` +
+          `<span class="ir-main"><b>${esc(DATA.LEAGUE.name)}</b><small>${open ? `Alto Mando + Campeón · ${champ ? `${State.save.stats.leagueWins} victorias` : 'Nv 54-65'}` : `🔒 Requiere ${esc(DATA.BADGES[DATA.LEAGUE.requires].name)}`}</small></span>` +
+          `<button type="button" class="gym-btn" data-league="1" ${open ? '' : 'disabled'}>${champ ? 'Revancha' : 'Entrar'}</button></div>`;
+      }
       const g = DATA.GYMS[e.id];
       const open = Gym.unlocked(e.id);
       const won = Gym.won(e.id);
       const sub = open
-        ? `Líder ${esc(g.leader)} · tipo ${esc(DATA.TYPES[g.type].name)} · ${won ? `revancha ${money(Gym.reward(e.id))}` : `premio ${money(g.reward)}`}`
+        ? `Líder ${esc(g.leader)} · tipo ${esc(DATA.TYPES[g.type].name)} · <span class="num">${won ? `revancha ${money(Gym.reward(e.id))}` : `premio ${money(g.reward)}`}</span>`
         : `🔒 Requiere ${esc(DATA.BADGES[g.requires].name)}`;
       return `<div class="map-row gym ${won ? 'won' : ''} ${open ? '' : 'locked'}">` +
-        `<span class="map-ico">${UI.medalSvg(g.badge, won, 28)}</span>` +
+        `<span class="map-ico">${UI.medalSvg(g.badge, won, 30)}</span>` +
         `<span class="ir-main"><b>Gimnasio ${esc(g.city)}</b><small>${sub}</small></span>` +
         `<button type="button" class="gym-btn" data-gym="${e.id}" ${open ? '' : 'disabled'}>${won ? 'Revancha' : 'Retar'}</button>` +
       '</div>';
@@ -2788,17 +3901,20 @@ const Menus = {
     return Modal.open({
       title: '🗺 MAPA DE KANTO',
       html: `<div class="map-medals">${Object.keys(DATA.BADGES).map((id) => UI.medalSvg(id, !!State.save.badges[id], 26)).join('')}` +
-            `<span>${nBadges}/${Object.keys(DATA.BADGES).length} medallas</span></div>` +
+            `<span class="num">${nBadges}/${Object.keys(DATA.BADGES).length}</span></div>` +
             `<div class="map-list">${rows}</div>`,
       buttons: [{ label: 'Cerrar', value: null, cls: 'ghost' }],
       onOpen: (box, close) => {
         $$('.map-row.zone', box).forEach((b) => b.addEventListener('click', () => close({ zone: b.dataset.zone })));
-        $$('.gym-btn', box).forEach((b) => b.addEventListener('click', () => close({ gym: b.dataset.gym })));
+        $$('.gym-btn[data-gym]', box).forEach((b) => b.addEventListener('click', () => close({ gym: b.dataset.gym })));
+        $$('.gym-btn[data-league]', box).forEach((b) => b.addEventListener('click', () => close({ league: true })));
+        const here = $('.map-row.here', box);
+        if (here && here.scrollIntoView) here.scrollIntoView({ block: 'center' });
       }
     });
   },
 
-  /* ---------- MINI-POKÉDEX ---------- */
+  /* ---------- POKÉDEX (151) ---------- */
   async openDex() {
     if (State.busy || State.battle || !Team.hasTeam()) return;
     Sfx.menu();
@@ -2809,14 +3925,14 @@ const Menus = {
       .map(([id, s]) => {
         const got = !!d.caught[id];
         const seen = got || !!d.seen[id];
-        return `<div class="dex-cell ${got ? 'got' : seen ? 'seen' : ''} ${s.trainerOnly ? 'trainer' : ''}" title="${seen ? esc(s.name) : '???'}">` +
-          `<span class="dex-no">#${String(s.dex).padStart(3, '0')}</span>` +
+        return `<div class="dex-cell ${got ? 'got' : seen ? 'seen' : ''} ${s.legendary ? 'legend' : ''}" title="${seen ? esc(s.name) : '???'}">` +
+          `<span class="dex-no num">#${String(s.dex).padStart(3, '0')}</span>` +
           `<img src="${Mon.spriteUrl(id, false, got && !!d.shiny[id])}" alt="" loading="lazy" draggable="false">` +
           `<span class="dex-name">${seen ? esc(s.name) : '???'}</span>` +
           '<span class="dex-marks">' +
             (d.shiny[id] ? '<i class="dm-shiny">✦</i>' : '') +
             (d.alpha[id] ? '<i class="dm-alpha">A</i>' : '') +
-            (s.trainerOnly ? '<i class="dm-trainer" title="Solo de entrenador">🏟</i>' : '') +
+            (s.legendary ? '<i class="dm-legend" title="Legendario">★</i>' : '') +
           '</span>' +
         '</div>';
       }).join('');
@@ -2824,14 +3940,14 @@ const Menus = {
       title: '📖 POKÉDEX',
       html:
         '<div class="dex-summary">' +
-          `<div><b>${c.caught}/${c.total}</b><span>Capturados</span></div>` +
-          `<div><b>${c.seen}</b><span>Vistos</span></div>` +
-          `<div><b class="txt-shiny">${c.shiny}</b><span>✦ Shiny</span></div>` +
-          `<div><b class="txt-alpha">${c.alpha}</b><span>Alfa</span></div>` +
+          `<div><b class="num">${c.caught}/${c.total}</b><span>Capturados</span></div>` +
+          `<div><b class="num">${c.seen}</b><span>Vistos</span></div>` +
+          `<div><b class="txt-shiny num">${c.shiny}</b><span>✦ Shiny</span></div>` +
+          `<div><b class="txt-alpha num">${c.alpha}</b><span>Alfa</span></div>` +
         '</div>' +
         `<div class="dex-bar"><span style="width:${(c.caught / c.total * 100).toFixed(1)}%"></span></div>` +
         `<div class="dex-grid">${cells}</div>` +
-        '<p class="md-note">Cuentan los capturados y los conseguidos por evolución. 🏟 = solo aparece en gimnasios (no cuenta).</p>',
+        '<p class="md-note">Los 151 de Kanto. Cuentan los capturados, eclosionados y conseguidos por evolución. ★ = legendario.</p>',
       buttons: [{ label: 'Cerrar', value: null, cls: 'ghost' }]
     });
   },
@@ -2840,7 +3956,7 @@ const Menus = {
   async openDaycare(pre = null) {
     if (State.busy || State.battle || !Team.hasTeam()) return null;
     Sfx.menu();
-    const view = { sel: pre, move: null };
+    const view = { sel: pre, moves: [] };
     return Modal.open({
       title: '🥚 GUARDERÍA DE RENACIMIENTO',
       html: '<div id="dayRoot"></div>',
@@ -2864,11 +3980,11 @@ const Menus = {
             '<div class="day-rules">' +
               `<p>Un Pokémon puede renacer desde el <b>Nv ${C.rebirthBaseLevel}</b> (+${C.rebirthLevelStep} niveles por cada ★ que ya tenga).</p>` +
               '<ul>' +
-                '<li>🥚 Vuelve a su <b>primera fase</b> y al <b>Nv ' + C.rebirthLevel + '</b>.</li>' +
-                `<li>★ <b>+${pct(C.rebirthStatBonus)}</b> a todas sus estadísticas por estrella.</li>` +
-                `<li>⚡ <b>+${pct(C.rebirthExpBonus)}</b> de EXP ganada por estrella.</li>` +
-                '<li>🔒 Conserva <b>1 movimiento</b> a tu elección.</li>' +
-                `<li>✦ Mantiene Shiny/Alfa y tiene un <b>${C.rebirthShinyChance}%</b> de despertar Shiny.</li>` +
+                `<li>🥚 Vuelve a su <b>primera fase</b> y al <b>Nv ${C.rebirthLevel}</b>.</li>` +
+                `<li>★ <b>+${pct(C.rebirthStatBonus)}</b> estadísticas y <b>+${pct(C.rebirthExpBonus)}</b> EXP por estrella.</li>` +
+                '<li>🔒 Conserva <b>1 movimiento</b> (o 2 con la ranura extra del Tutor).</li>' +
+                `<li>✦ ${C.rebirthShinyChance}% de despertar Shiny · 🔴 ${C.rebirthAlphaChance}% de despertar Alfa.</li>` +
+                '<li>💪 Conserva vitaminas, objeto equipado y talento.</li>' +
               '</ul>' +
             '</div>' +
             `<h3 class="sec-title">EQUIPO</h3><div class="mon-list">${party}</div>` +
@@ -2876,7 +3992,7 @@ const Menus = {
           $$('.mon-row', root).forEach((b) => b.addEventListener('click', () => {
             Sfx.menu();
             view.sel = { src: b.dataset.src, i: +b.dataset.i };
-            view.move = null;
+            view.moves = [];
             render();
           }));
         };
@@ -2884,6 +4000,7 @@ const Menus = {
         const renderDetail = () => {
           const m = listOf(view.sel.src)[view.sel.i];
           if (!m || !Mon.canRebirth(m)) { view.sel = null; render(); return; }
+          const slots = m.inheritSlots || 1;
           const baseId = Mon.baseSpecies(m.speciesId);
           const base = DATA.POKEDEX[baseId];
           const n = m.rebirths || 0;
@@ -2891,34 +4008,42 @@ const Menus = {
             const mv = DATA.MOVES[s.id];
             const c = DATA.TYPES[mv.type].color;
             const pow = Battle.isDamaging(mv) ? `POT ${Battle.powerLabel(mv)}` : 'Estado';
-            return `<button type="button" class="inh-btn ${view.move === s.id ? 'sel' : ''}" data-move="${s.id}" style="--tc:${c};--tt:${textOn(c)}">` +
+            return `<button type="button" class="inh-btn ${view.moves.includes(s.id) ? 'sel' : ''}" data-move="${s.id}" style="--tc:${c};--tt:${textOn(c)}">` +
               `<b>${esc(mv.name)}</b><small>${DATA.TYPES[mv.type].name} · ${pow}</small></button>`;
           }).join('');
+          const need = Math.min(slots, m.moves.length);
           root.innerHTML =
             '<button type="button" class="md-back">← Volver</button>' +
             '<div class="reb-preview">' +
-              `<div class="rp-mon ${m.isAlpha ? 'alpha-aura' : ''}"><img src="${Mon.sprite(m, false)}" alt="" draggable="false"><span>${esc(Mon.name(m))} · Nv ${m.level}</span></div>` +
+              `<div class="rp-mon ${m.isAlpha ? 'alpha-aura' : ''}"><img src="${Mon.sprite(m, false)}" alt="" draggable="false"><span class="num">${esc(Mon.name(m))} · Nv ${m.level}</span></div>` +
               '<div class="rp-arrow">➜ 🥚 ➜</div>' +
-              `<div class="rp-mon"><img src="${Mon.spriteUrl(baseId, false, m.isShiny)}" alt="" draggable="false"><span>${esc(m.nickname || base.name)} · Nv ${C.rebirthLevel}</span></div>` +
+              `<div class="rp-mon"><img src="${Mon.spriteUrl(baseId, false, m.isShiny)}" alt="" draggable="false"><span class="num">${esc(m.nickname || base.name)} · Nv ${C.rebirthLevel}</span></div>` +
             '</div>' +
             `<div class="reb-stars-row"><span class="ib-stars ${n > 0 ? 'has' : ''}">★${n}</span> ➜ <span class="ib-stars has big">★${n + 1}</span></div>` +
-            '<ul class="reb-perks">' +
+            '<ul class="reb-perks num">' +
               `<li>Estadísticas: <b>+${pct(C.rebirthStatBonus * n)}</b> ➜ <b class="up">+${pct(C.rebirthStatBonus * (n + 1))}</b></li>` +
               `<li>EXP ganada: <b>+${pct(C.rebirthExpBonus * n)}</b> ➜ <b class="up">+${pct(C.rebirthExpBonus * (n + 1))}</b></li>` +
-              `<li>${m.isShiny ? '✦ Seguirá siendo Shiny' : `✦ ${C.rebirthShinyChance}% de despertar Shiny`}${m.isAlpha ? ' · sigue siendo Alfa' : ''}</li>` +
+              `<li>${m.isShiny ? '✦ Seguirá siendo Shiny' : `✦ ${C.rebirthShinyChance}% Shiny`} · ${m.isAlpha ? '🔴 sigue siendo Alfa' : `🔴 ${C.rebirthAlphaChance}% Alfa`}</li>` +
               `<li>Próximo renacimiento: Nv ${C.rebirthBaseLevel + C.rebirthLevelStep * (n + 1)}</li>` +
             '</ul>' +
-            '<h3 class="sec-title">ELIGE EL MOVIMIENTO QUE HEREDARÁ</h3>' +
+            `<h3 class="sec-title">ELIGE ${need === 1 ? 'EL MOVIMIENTO QUE HEREDARÁ' : `${need} MOVIMIENTOS QUE HEREDARÁ`} <span class="num">(${view.moves.length}/${need})</span></h3>` +
             `<div class="inh-grid">${moves}</div>` +
-            `<button type="button" class="mbtn primary reb-go" ${view.move ? '' : 'disabled'}>🥚 ¡Renacer!</button>` +
+            `<button type="button" class="mbtn primary reb-go" ${view.moves.length === need ? '' : 'disabled'}>🥚 ¡Renacer!</button>` +
             `<p class="md-note">⚠ Volverá a ${esc(base.name)} Nv ${C.rebirthLevel}. Esta acción no se puede deshacer.</p>`;
 
           $('.md-back', root).addEventListener('click', () => { Sfx.menu(); view.sel = null; render(); });
-          $$('.inh-btn', root).forEach((b) => b.addEventListener('click', () => { Sfx.menu(); view.move = b.dataset.move; render(); }));
+          $$('.inh-btn', root).forEach((b) => b.addEventListener('click', () => {
+            Sfx.menu();
+            const id = b.dataset.move;
+            if (view.moves.includes(id)) view.moves = view.moves.filter((x) => x !== id);
+            else if (need === 1) view.moves = [id];
+            else if (view.moves.length < need) view.moves.push(id);
+            render();
+          }));
           $('.reb-go', root).addEventListener('click', () => {
-            if (!view.move) return;
+            if (view.moves.length !== need) return;
             Sfx.confirm();
-            close({ src: view.sel.src, i: view.sel.i, move: view.move });
+            close({ src: view.sel.src, i: view.sel.i, moves: view.moves.slice() });
           });
         };
 
@@ -2928,15 +4053,15 @@ const Menus = {
     });
   },
 
-  /* ---------- EQUIPO / PC ----------
-     mode: 'manage' (fuera de combate) · 'battle' (cambiar, gasta turno) · 'forced' (tras debilitarse) */
+  /* ---------- EQUIPO / PC ---------- */
   async openTeam(mode = 'manage') {
     if (mode !== 'forced') {
       if (State.busy || !Team.hasTeam()) return null;
       Sfx.menu();
     }
-    const view = { tab: 'party', detail: null, confirmRelease: false, toast: '' };
+    const view = { tab: 'party', detail: null, confirmRelease: false, toast: '', equip: false };
     const titles = { manage: '👥 EQUIPO / PC', battle: '👥 CAMBIAR POKÉMON', forced: '¿A QUIÉN VAS A SACAR?' };
+    const inLeague = !!State.league;
 
     return Modal.open({
       title: titles[mode],
@@ -2948,15 +4073,16 @@ const Menus = {
         const after = () => { Save.write(); UI.renderPlayer(); UI.refresh(); };
 
         const render = () => {
-          if (view.detail) { renderDetail(); return; }
+          if (view.detail) { if (view.equip) renderEquip(); else renderDetail(); return; }
           const party = State.save.party, pcBox = State.save.box;
           const activeMon = State.battle ? State.battle.player.mon : null;
           let html = '';
           if (mode === 'manage') {
             html += '<div class="tabs">' +
-              `<button type="button" class="tab-btn ${view.tab === 'party' ? 'active' : ''}" data-tab="party">Equipo ${party.length}/${C.partyMax}</button>` +
-              `<button type="button" class="tab-btn ${view.tab === 'box' ? 'active' : ''}" data-tab="box">Caja PC ${pcBox.length}</button>` +
+              `<button type="button" class="tab-btn ${view.tab === 'party' ? 'active' : ''}" data-tab="party">Equipo <span class="num">${party.length}/${C.partyMax}</span></button>` +
+              `<button type="button" class="tab-btn ${view.tab === 'box' ? 'active' : ''}" data-tab="box">Caja PC <span class="num">${pcBox.length}</span></button>` +
             '</div>';
+            if (inLeague) html += '<p class="bag-hint">🏆 Durante la Liga no puedes usar la Caja del PC.</p>';
           } else {
             html += `<p class="bag-hint">${mode === 'forced' ? 'Elige al siguiente Pokémon que saldrá a combatir.' : 'Cambiar de Pokémon gasta tu turno.'}</p>`;
           }
@@ -2969,6 +4095,7 @@ const Menus = {
               if (mode === 'manage') {
                 const ready = Mon.canRebirth(m);
                 return this.monRow(m, i, {
+                  disabled: inLeague && view.tab === 'box',
                   tag: view.tab === 'party' && i === 0 ? 'LÍDER' : (ready ? '🥚 ★' : ''),
                   tagCls: ready && !(view.tab === 'party' && i === 0) ? 'ready' : ''
                 });
@@ -2988,9 +4115,35 @@ const Menus = {
           $$('.mon-row', root).forEach((b) => b.addEventListener('click', () => {
             const i = +b.dataset.i;
             Sfx.menu();
-            if (mode === 'manage') { view.detail = { src: view.tab, i }; view.confirmRelease = false; render(); }
+            if (mode === 'manage') { view.detail = { src: view.tab, i }; view.confirmRelease = false; view.equip = false; render(); }
             else close(i);
           }));
+        };
+
+        /* Selector de objeto equipable */
+        const renderEquip = () => {
+          const { src, i } = view.detail;
+          const m = (src === 'party' ? State.save.party : State.save.box)[i];
+          const held = Object.keys(DATA.ITEMS).filter((id) => DATA.ITEMS[id].kind === 'held');
+          root.innerHTML = '<button type="button" class="md-back">← Volver</button>' +
+            `<p class="bag-hint">${esc(Mon.name(m))} ${m.heldItem ? `lleva <b>${esc(DATA.ITEMS[m.heldItem].name)}</b>` : 'no lleva nada'}. Solo puede llevar 1 objeto.</p>` +
+            '<div class="item-list">' + held.map((id) => {
+              const it = DATA.ITEMS[id];
+              const n = State.save.bag[id] || 0;
+              return `<button type="button" class="item-row" data-id="${id}" ${n > 0 ? '' : 'disabled'}>${UI.itemIcon(id)}` +
+                `<span class="ir-main"><b>${esc(it.name)}</b><small>${esc(it.desc)}</small></span><span class="ir-count num">x${n}</span></button>`;
+            }).join('') + '</div>' +
+            (m.heldItem ? '<button type="button" class="set-btn danger unequip">✖ Quitar objeto</button>' : '') +
+            '<p class="md-note">¿No tienes ninguno? Cómpralos en la pestaña Equipables de la Tienda.</p>';
+          $('.md-back', root).addEventListener('click', () => { Sfx.menu(); view.equip = false; render(); });
+          $$('.item-row[data-id]', root).forEach((b) => b.addEventListener('click', () => {
+            Items.equip(m, b.dataset.id);
+            view.equip = false;
+            after();
+            render();
+          }));
+          const un = $('.unequip', root);
+          if (un) un.addEventListener('click', () => { Items.unequip(m); view.equip = false; after(); render(); });
         };
 
         const renderDetail = () => {
@@ -3004,14 +4157,18 @@ const Menus = {
           const nextExp = m.level < C.maxLevel ? Mon.expFor(m, m.level + 1) - m.exp : 0;
           const p = clamp(m.hp / st.hp, 0, 1);
           const hpCls = p <= 0.2 ? 'low' : p <= 0.5 ? 'mid' : '';
-          const zoneName = m.metZone === 'gym' ? 'un gimnasio' : esc((DATA.ZONES[m.metZone] || {}).name || 'Kanto');
-          const origin = m.caughtBall
-            ? `Capturado en ${zoneName} (Nv ${m.metLevel}) con ${esc(DATA.ITEMS[m.caughtBall].name)}`
-            : (m.metZone === 'start' ? 'Tu compañero inicial' : `Conseguido en ${zoneName} (Nv ${m.metLevel})`);
+          const special = { gym: 'un gimnasio', league: 'la Liga', casino: 'el Casino', raid: 'una Incursión', start: 'Pueblo Paleta' };
+          const zoneName = special[m.metZone] || esc((DATA.ZONES[m.metZone] || {}).name || 'Kanto');
+          let origin;
+          if (m.metZone === 'start') origin = 'Tu compañero inicial';
+          else if (m.metZone === 'casino') origin = `Eclosionado en el Casino (Nv ${m.metLevel})`;
+          else if (m.caughtBall) origin = `Capturado en ${zoneName} (Nv ${m.metLevel}) con ${esc(DATA.ITEMS[m.caughtBall].name)}`;
+          else origin = `Conseguido en ${zoneName} (Nv ${m.metLevel})`;
           const repeated = Team.isRepeated(m);
-          const canRelease = repeated && (src === 'box' || Team.canLeaveParty(i));
+          const canRelease = !inLeague && repeated && (src === 'box' || Team.canLeaveParty(i));
           const relValue = Team.releaseValue(m);
-          const canReb = Mon.canRebirth(m);
+          const canReb = !inLeague && Mon.canRebirth(m);
+          const vit = m.vitamins || {};
 
           let actions = '';
           if (src === 'party') {
@@ -3019,11 +4176,12 @@ const Menus = {
               `<button type="button" class="set-btn" data-act="first" ${i === 0 ? 'disabled' : ''}>⭐ Poner de líder</button>` +
               `<button type="button" class="set-btn" data-act="up" ${i === 0 ? 'disabled' : ''}>⬆ Subir</button>` +
               `<button type="button" class="set-btn" data-act="down" ${i >= State.save.party.length - 1 ? 'disabled' : ''}>⬇ Bajar</button>` +
-              `<button type="button" class="set-btn" data-act="deposit" ${Team.canLeaveParty(i) ? '' : 'disabled'}>📦 A la Caja</button>`;
+              `<button type="button" class="set-btn" data-act="deposit" ${Team.canLeaveParty(i) && !inLeague ? '' : 'disabled'}>📦 A la Caja</button>`;
           } else {
-            actions += `<button type="button" class="set-btn" data-act="withdraw" ${State.save.party.length >= C.partyMax ? 'disabled' : ''}>👥 Al equipo</button>`;
+            actions += `<button type="button" class="set-btn" data-act="withdraw" ${State.save.party.length >= C.partyMax || inLeague ? 'disabled' : ''}>👥 Al equipo</button>`;
           }
-          actions += `<button type="button" class="set-btn reborn ${canReb ? 'ready' : ''}" data-act="rebirth" ${canReb ? '' : 'disabled'}>🥚 Renacer${canReb ? '' : ` (Nv ${Mon.rebirthReq(m)})`}</button>`;
+          actions += `<button type="button" class="set-btn" data-act="equip">🎒 ${m.heldItem ? 'Cambiar objeto' : 'Equipar objeto'}</button>`;
+          actions += `<button type="button" class="set-btn reborn ${canReb ? 'ready' : ''}" data-act="rebirth" ${canReb ? '' : 'disabled'}>🥚 Renacer${Mon.canRebirth(m) ? '' : ` (Nv ${Mon.rebirthReq(m)})`}</button>`;
           actions += `<button type="button" class="set-btn danger ${view.confirmRelease ? 'armed' : ''}" data-act="release" ${canRelease ? '' : 'disabled'}>` +
             (view.confirmRelease ? `¿Seguro? Liberar (+${money(relValue)})` : `🕊 Liberar (+${money(relValue)})`) + '</button>';
 
@@ -3033,27 +4191,29 @@ const Menus = {
               '<div class="md-head">' +
                 `<div class="md-sprite-wrap ${m.isAlpha ? 'alpha-aura' : ''} ${m.isShiny ? 'shiny-glint' : ''}"><img class="md-sprite" src="${Mon.sprite(m, false)}" alt="" draggable="false"></div>` +
                 '<div class="md-info">' +
-                  `<div class="md-name">${esc(Mon.name(m).toUpperCase())}</div>` +
+                  `<div class="md-name">${esc(Mon.name(m).toUpperCase())} <span class="md-dex num">#${String(sp.dex).padStart(3, '0')}</span></div>` +
                   `<div class="md-tags">${sp.types.map((t) => UI.typeBadge(t)).join('')}${UI.variantBadges(m)}<span class="ib-stars ${m.rebirths > 0 ? 'has' : ''}">★${m.rebirths}</span></div>` +
-                  `<div class="md-lv">Nv ${m.level}${m.level < C.maxLevel ? ` · faltan ${nextExp} EXP` : ' · nivel máximo'}</div>` +
-                  `<div class="mr-hp"><span class="mini-track"><span class="mini-fill ${hpCls}" style="width:${(p * 100).toFixed(1)}%"></span></span><span class="mr-hptxt">${m.hp}/${st.hp}</span>${UI.statusBadge(m)}</div>` +
+                  `<div class="md-lv num">Nv ${m.level}${m.level < C.maxLevel ? ` · faltan ${nextExp.toLocaleString('es-ES')} EXP` : ' · nivel máximo'}</div>` +
+                  `<div class="mr-hp"><span class="mini-track"><span class="mini-fill ${hpCls}" style="width:${(p * 100).toFixed(1)}%"></span></span><span class="mr-hptxt num">${m.hp}/${st.hp}</span>${UI.statusBadge(m)}</div>` +
                 '</div>' +
               '</div>' +
+              `<div class="md-extras">${m.talent ? UI.talentBadge(m) : '<span class="talent-badge none">Sin talento</span>'}` +
+                `${m.heldItem ? `<span class="held-chip">${UI.itemIcon(m.heldItem, 'xs')} ${esc(DATA.ITEMS[m.heldItem].name)}</span>` : '<span class="held-chip none">Sin objeto</span>'}</div>` +
               '<div class="md-stats">' +
-                ['hp', 'atk', 'def', 'spd', 'spc'].map((k) => `<div><span>${DATA.STAT_SHORT[k]}</span><b>${st[k]}</b></div>`).join('') +
+                ['hp', 'atk', 'def', 'spd', 'spc'].map((k) => `<div><span>${DATA.STAT_SHORT[k]}</span><b class="num">${st[k]}</b>` +
+                  `<em class="vit num ${vit[k] ? 'has' : ''}" title="Vitaminas">💊${vit[k] || 0}/${C.vitaminMax}</em></div>`).join('') +
               '</div>' +
-              (vBonus > 0 ? `<p class="md-bonus">✦ Bonus de variante ${esc(Mon.variantLabel(m))}: +${vBonus}% a todas las estadísticas</p>` : '') +
-              (m.rebirths > 0
-                ? `<p class="md-bonus star">★${m.rebirths} Renacimiento: +${pct(C.rebirthStatBonus * m.rebirths)} estadísticas · +${pct(C.rebirthExpBonus * m.rebirths)} EXP</p>`
-                : '') +
+              (vBonus > 0 ? `<p class="md-bonus num">✦ Bonus de variante ${esc(Mon.variantLabel(m))}: +${vBonus}% a todas las estadísticas</p>` : '') +
+              (m.rebirths > 0 ? `<p class="md-bonus star num">★${m.rebirths} Renacimiento: +${pct(C.rebirthStatBonus * m.rebirths)} estadísticas · +${pct(C.rebirthExpBonus * m.rebirths)} EXP</p>` : '') +
+              (Object.values(vit).some((v) => v > 0) ? `<p class="md-bonus vit num">💊 Vitaminas: +${pct(C.vitaminBonus)} por dosis en su estadística (se conservan al renacer)</p>` : '') +
               '<div class="md-moves">' +
                 m.moves.map((s) => {
                   const mv = DATA.MOVES[s.id];
-                  const inh = s.id === m.inheritedMove;
-                  return `<div class="md-move ${inh ? 'inh' : ''}" style="--tc:${DATA.TYPES[mv.type].color}"><b>${inh ? '🔒 ' : ''}${esc(mv.name)}</b><small>${DATA.TYPES[mv.type].name} · PP ${s.pp}/${mv.pp}${inh ? ' · heredado' : ''}</small></div>`;
+                  const inh = Mon.isInherited(m, s.id);
+                  return `<div class="md-move ${inh ? 'inh' : ''}" style="--tc:${DATA.TYPES[mv.type].color}"><b>${inh ? '🔒 ' : ''}${esc(mv.name)}</b><small class="num">${DATA.TYPES[mv.type].name} · PP ${s.pp}/${mv.pp}${inh ? ' · heredado' : ''}</small></div>`;
                 }).join('') +
               '</div>' +
-              `<p class="md-origin">${origin} · próximo renacimiento: Nv ${Mon.rebirthReq(m)}</p>` +
+              `<p class="md-origin num">${origin} · ranuras de herencia: ${m.inheritSlots || 1} · próximo renacimiento: Nv ${Mon.rebirthReq(m)}</p>` +
               (!repeated ? '<p class="md-note">Solo se pueden liberar Pokémon repetidos (tienes otro de la misma especie).</p>' : '') +
               `<div class="md-actions">${actions}</div>` +
             '</div>';
@@ -3076,7 +4236,7 @@ const Menus = {
               Sfx.swap();
             } else if (act === 'deposit') {
               const mon = party.splice(i, 1)[0];
-              Mon.healFull(mon);   // el PC cura a los Pokémon depositados
+              Mon.healFull(mon);
               pcBox.push(mon);
               Sfx.confirm();
               view.detail = null;
@@ -3088,12 +4248,18 @@ const Menus = {
               view.detail = null;
               view.tab = 'party';
               view.toast = `¡${esc(Mon.name(mon))} se ha unido a tu equipo!`;
+            } else if (act === 'equip') {
+              Sfx.menu();
+              view.equip = true;
+              render();
+              return;
             } else if (act === 'rebirth') {
               close({ rebirth: { src, i } });
               return;
             } else if (act === 'release') {
               if (!view.confirmRelease) { view.confirmRelease = true; Sfx.error(); renderDetail(); return; }
               const mon = list.splice(i, 1)[0];
+              if (mon.heldItem) Items.give(mon.heldItem);   // el objeto vuelve a la Mochila
               State.save.money = Math.min(C.maxMoney, State.save.money + relValue);
               State.save.stats.released++;
               Sfx.coin();
@@ -3110,11 +4276,185 @@ const Menus = {
         render();
       }
     });
+  },
+
+  /* ---------- CIUDAD: Casino · Tutor · Talentos · Incursiones ---------- */
+  cityTab: 'casino',
+  CITY_TABS: [
+    { id: 'casino', name: 'Casino', icon: '🎰' },
+    { id: 'tutor', name: 'Tutor MT', icon: '💿' },
+    { id: 'talent', name: 'Talentos', icon: '🧠' },
+    { id: 'raid', name: 'Incursiones', icon: '💀' }
+  ],
+
+  tmCompatible(m, tmId) {
+    const tm = DATA.TMS[tmId];
+    if (C.tmCompatibility === 'all' || tm.types.includes('*')) return true;
+    return Mon.sp(m).types.some((t) => tm.types.includes(t));
+  },
+
+  async openCity() {
+    if (State.busy || State.battle || !Team.hasTeam() || State.league) return null;
+    Sfx.menu();
+    const s = State.save;
+    const pages = {};
+
+    // ---- Casino ----
+    pages.casino = '<div class="city-intro">🎰 <span><b>Casino de Ciudad Azulona</b><small>Compra un Huevo, gira la ruleta y descubre qué eclosiona (Nv ' + C.starterLevel + ').</small></span></div>' +
+      Object.entries(DATA.EGGS).map(([id, e]) =>
+        `<div class="egg-card" style="--ec:${e.color}">` +
+          `<div class="egg-ico">${UI.eggSvg(e.spot, e.spotDark)}</div>` +
+          `<div class="ir-main"><b>${esc(e.name)}</b>` +
+            `<small class="num">✦ Shiny ${e.shiny}% · 🔴 Alfa ${e.alpha}%${e.legendary ? ` · ★ Legendario ${e.legendary}%` : ''}</small>` +
+            `<span class="egg-pool">${e.pool.slice(0, 10).map((sp) => `<img src="${Mon.spriteUrl(sp)}" alt="" loading="lazy" draggable="false">`).join('')}${e.pool.length > 10 ? `<i class="num">+${e.pool.length - 10}</i>` : ''}</span></div>` +
+          `<button type="button" class="buy-btn big" data-egg="${id}" ${s.money < e.price ? 'disabled' : ''}><span class="num">${money(e.price)}</span></button>` +
+        '</div>').join('') +
+      `<p class="md-note num">Huevos abiertos: ${s.stats.eggs}</p>`;
+
+    // ---- Tutor ----
+    const slotMons = s.party.filter((m) => (m.inheritSlots || 1) < C.inheritSlotsMax).length;
+    pages.tutor = '<div class="city-intro">💿 <span><b>Tutor de Movimientos</b><small>Enseña MTs a Pokémon compatibles. Las MTs de las Incursiones se usan gratis.</small></span></div>' +
+      '<div class="item-list">' + Object.entries(DATA.TMS).map(([id, tm]) => {
+        const mv = DATA.MOVES[tm.move];
+        const owned = s.tms[id] || 0;
+        const c = DATA.TYPES[mv.type].color;
+        return `<button type="button" class="item-row tm-row" data-tm="${id}" style="--tc:${c}">` +
+          `<span class="item-ico tm"><i>💿</i></span>` +
+          `<span class="ir-main"><b>${esc(mv.name)}</b><small class="num">${DATA.TYPES[mv.type].name} · POT ${Battle.powerLabel(mv)} · PRE ${mv.acc === null ? '—' : mv.acc} · PP ${mv.pp}</small></span>` +
+          `<span class="ir-count num">${owned ? `MT x${owned}` : money(tm.price)}</span></button>`;
+      }).join('') + '</div>' +
+      '<h3 class="sec-title">RANURA EXTRA DE HERENCIA</h3>' +
+      `<div class="slot-card"><span class="ir-main"><b>2º movimiento heredado</b><small>Permite conservar 2 movimientos en el próximo Renacimiento. Pago único por Pokémon.</small></span>` +
+      `<button type="button" class="buy-btn big" data-slot="1" ${slotMons && s.money >= C.inheritSlotPrice ? '' : 'disabled'}><span class="num">${money(C.inheritSlotPrice)}</span></button></div>`;
+
+    // ---- Talentos ----
+    pages.talent = '<div class="city-intro">🧠 <span><b>Maestro de Talentos</b><small>Despierta un talento pasivo. Si no te gusta, puedes quedarte con el anterior.</small></span></div>' +
+      '<div class="talent-list">' + Object.entries(DATA.TALENTS).map(([, t]) =>
+        `<div class="talent-row"><i>${t.icon}</i><span><b>${esc(t.name)}</b><small>${esc(t.desc)}</small></span></div>`).join('') + '</div>' +
+      `<button type="button" class="mbtn primary city-go" data-talent="1" ${s.money >= C.talentRerollPrice ? '' : 'disabled'}>🧠 Despertar talento · <span class="num">${money(C.talentRerollPrice)}</span></button>`;
+
+    // ---- Incursiones ----
+    const boss = Raid.boss();
+    const bsp = DATA.POKEDEX[boss];
+    const R = C.raid;
+    pages.raid = '<div class="city-intro">💀 <span><b>Incursiones</b><small>Un jefe Alfa gigante con el triple de PS. Sin huida. ¡Gran botín!</small></span></div>' +
+      `<div class="raid-card"><div class="raid-sprite alpha-aura"><img src="${Mon.spriteUrl(boss)}" alt="" draggable="false" class="alpha"></div>` +
+        `<div class="ir-main"><b>${esc(bsp.name)} Alfa</b><small>${bsp.types.map((t) => UI.typeBadge(t)).join('')}</small>` +
+        `<small class="num">Nv ${Raid.level()} · PS x${R.hpMult} · cambia tras cada intento</small></div></div>` +
+      '<ul class="gym-rules num">' +
+        `<li>💰 ${money(R.moneyBase + Raid.level() * R.moneyPerLevel)} + ${R.candies[0]}-${R.candies[1]} Caramelos Raros</li>` +
+        `<li>💿 ${R.tmChance}% MT · 💎 ${R.stoneChance}% piedra · 🧪 ${R.serumChance}% Suero Alfa</li>` +
+        `<li>🎯 1 intento de captura: Poké ${R.catchChance.pokeball}% · Super ${R.catchChance.greatball}% · Ultra ${R.catchChance.ultraball}% · Master ${R.catchChance.masterball}%</li>` +
+        '<li>☠ Si pierdes, pierdes la entrada y vuelves al Centro Pokémon.</li>' +
+      '</ul>' +
+      `<button type="button" class="mbtn primary city-go raid-go" data-raid="1" ${s.money >= R.entry && Team.alive().length ? '' : 'disabled'}>💀 Entrar · <span class="num">${money(R.entry)}</span></button>` +
+      `<p class="md-note num">Incursiones ganadas: ${s.stats.raidsWon}</p>`;
+
+    return Modal.open({
+      title: '🏙 CIUDAD',
+      html: `<div class="shop-money">Tienes <b class="num">${money(s.money)}</b></div>` +
+        this.tabsHtml(this.CITY_TABS, this.cityTab) +
+        `<div class="pager">${this.CITY_TABS.map((t) => `<section class="page" data-tab="${t.id}">${pages[t.id]}</section>`).join('')}</div>`,
+      buttons: [{ label: 'Cerrar', value: null, cls: 'ghost' }],
+      onOpen: (box, close) => {
+        const ctl = this.bindSwipeTabs(box, (id) => { this.cityTab = id; });
+        ctl.goto(this.cityTab);
+        $$('[data-egg]', box).forEach((b) => b.addEventListener('click', () => close({ egg: b.dataset.egg })));
+        $$('[data-tm]', box).forEach((b) => b.addEventListener('click', () => close({ tm: b.dataset.tm })));
+        $$('[data-slot]', box).forEach((b) => b.addEventListener('click', () => close({ slot: true })));
+        $$('[data-talent]', box).forEach((b) => b.addEventListener('click', () => close({ talent: true })));
+        $$('[data-raid]', box).forEach((b) => b.addEventListener('click', () => close({ raid: true })));
+      }
+    });
+  },
+
+  /* Enseñar una MT (gratis si la tienes, si no se paga) */
+  async teachTM(tmId) {
+    const tm = DATA.TMS[tmId];
+    const mv = DATA.MOVES[tm.move];
+    const s = State.save;
+    const owned = (s.tms[tmId] || 0) > 0;
+    if (!owned && s.money < tm.price) { Sfx.error(); UI.note('No tienes suficiente dinero.'); return; }
+    const idx = await this.pickTarget(`💿 ${esc(mv.name.toUpperCase())}`,
+      (m) => this.tmCompatible(m, tmId) && !m.moves.some((x) => x.id === tm.move),
+      (m) => (m.moves.some((x) => x.id === tm.move) ? 'Ya lo conoce' : this.tmCompatible(m, tmId) ? '✓ Compatible' : '✖ No compatible'),
+      `${owned ? 'Usarás 1 MT de tu Mochila.' : `Precio: <b class="num">${money(tm.price)}</b> (solo se cobra si lo aprende).`}`);
+    if (idx === null || idx === undefined) return;
+    const m = s.party[idx];
+    State.busy = true;
+    UI.refresh();
+    const learned = await Progress.learn(m, tm.move);
+    if (learned) {
+      if (owned) s.tms[tmId]--;
+      else s.money -= tm.price;
+      s.stats.tmsTaught++;
+      Sfx.coin();
+    }
+    Save.write();
+    State.busy = false;
+    UI.refresh();
+  },
+
+  async buyInheritSlot() {
+    const s = State.save;
+    if (s.money < C.inheritSlotPrice) { Sfx.error(); return; }
+    const idx = await this.pickTarget('🔒 RANURA EXTRA DE HERENCIA', (m) => (m.inheritSlots || 1) < C.inheritSlotsMax,
+      (m) => `Ranuras: ${m.inheritSlots || 1}/${C.inheritSlotsMax}`, `Precio: <b class="num">${money(C.inheritSlotPrice)}</b>`);
+    if (idx === null || idx === undefined) return;
+    const m = s.party[idx];
+    s.money -= C.inheritSlotPrice;
+    m.inheritSlots = C.inheritSlotsMax;
+    Sfx.learn();
+    Save.write();
+    UI.refresh();
+    await Modal.info('🔒 ¡RANURA DESBLOQUEADA!', `<p>${esc(Mon.name(m))} podrá heredar <b>${C.inheritSlotsMax} movimientos</b> en su próximo Renacimiento.</p>`);
+  },
+
+  async rollTalent() {
+    const s = State.save;
+    const idx = await this.pickTarget('🧠 ¿QUÉ POKÉMON?', () => true,
+      (m) => (m.talent ? `Talento: ${DATA.TALENTS[m.talent].icon} ${esc(DATA.TALENTS[m.talent].name)}` : 'Sin talento'),
+      `Cada intento cuesta <b class="num">${money(C.talentRerollPrice)}</b>.`);
+    if (idx === null || idx === undefined) return;
+    const m = s.party[idx];
+    for (;;) {
+      if (s.money < C.talentRerollPrice) { Sfx.error(); UI.note('No tienes suficiente dinero.'); return; }
+      s.money -= C.talentRerollPrice;
+      s.stats.talentsRolled++;
+      UI.renderMoney();
+      const pool = Object.keys(DATA.TALENTS).filter((id) => id !== m.talent);
+      const nt = pick(pool);
+      const t = DATA.TALENTS[nt];
+      const old = m.talent ? DATA.TALENTS[m.talent] : null;
+      Sfx.shiny();
+      buzz([20, 30, 60]);
+      Save.write();
+      const res = await Modal.open({
+        title: '🧠 ¡NUEVO TALENTO!',
+        closable: false,
+        html: `<div class="talent-reveal"><img src="${Mon.sprite(m)}" alt="" draggable="false"><div class="tr-new"><i>${t.icon}</i><b>${esc(t.name)}</b><small>${esc(t.desc)}</small></div></div>` +
+          (old ? `<p class="md-note">Talento actual: ${old.icon} <b>${esc(old.name)}</b> — ${esc(old.desc)}</p>` : ''),
+        buttons: [
+          { label: `✓ Aprender ${esc(t.name)}`, value: 'accept', cls: 'primary' },
+          { label: old ? `Quedarme con ${esc(old.name)}` : 'Descartar', value: 'keep', cls: 'ghost' },
+          { label: `🎲 Probar otra vez · <span class="num">${money(C.talentRerollPrice)}</span>`, value: 'again', disabled: s.money < C.talentRerollPrice }
+        ]
+      });
+      if (res === 'accept') {
+        m.talent = nt;
+        Sfx.learn();
+        Save.write();
+        UI.refresh();
+        UI.note(`¡${Mon.name(m)} ha despertado el talento ${t.name}!`);
+        return;
+      }
+      if (res !== 'again') { UI.refresh(); return; }
+    }
   }
 };
 
 /* =====================================================================
-   16. GAME — controlador principal
+   20. GAME — controlador principal
    ===================================================================== */
 const Game = {
   init() {
@@ -3133,7 +4473,7 @@ const Game = {
     const from = Save.fromVersion;
     if (from && from < SAVE_VERSION) {
       Save.write();
-      this.enterWorld('¡Partida actualizada a la Fase 3!');
+      this.enterWorld('¡Partida actualizada a la Fase 4!');
       this.showUpdateNews(from);
     } else {
       this.enterWorld(`¡Hola de nuevo! ${Mon.name(Team.lead())} te esperaba.`);
@@ -3148,28 +4488,21 @@ const Game = {
     UI.els.btnShop.addEventListener('click', () => Menus.openShop());
     UI.els.btnRebirth.addEventListener('click', () => this.onDaycare());
     UI.els.btnMap.addEventListener('click', () => this.onMap());
+    UI.els.btnCity.addEventListener('click', () => this.onCity());
     UI.els.btnDex.addEventListener('click', () => Menus.openDex());
-    UI.els.gymCta.addEventListener('click', () => {
-      const z = DATA.ZONES[State.save.zone];
-      if (z.gym) Gym.start(z.gym);
-    });
     UI.els.btnSpeed.addEventListener('click', () => this.cycleSpeed());
     UI.els.btnMute.addEventListener('click', () => this.toggleMute());
     UI.els.btnSettings.addEventListener('click', () => this.openSettings());
 
-    // Desbloqueo del audio en el primer toque
     document.addEventListener('pointerdown', () => Sfx.unlock(), { passive: true });
-    // Evitar zoom por gestos y doble toque (iOS / Android)
     document.addEventListener('gesturestart', (e) => e.preventDefault());
     document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
     document.addEventListener('contextmenu', (e) => { if (e.target.closest('button, img')) e.preventDefault(); });
-    // Guardar al salir de la app (solo fuera de combate)
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && Team.hasTeam() && !State.battle) Save.write();
     });
   },
 
-  /* Service Worker (solo funciona servido por http/https, p. ej. GitHub Pages) */
   registerSW() {
     if (!('serviceWorker' in navigator) || !/^https?:$/.test(location.protocol)) return;
     window.addEventListener('load', () => {
@@ -3187,24 +4520,25 @@ const Game = {
     UI.note(msg);
   },
 
-  /* Novedades al actualizar (y regalo si la partida venía de la Fase 1) */
   async showUpdateNews(fromVersion) {
     const gift = fromVersion === 1
       ? '<div class="gift-list">' +
           `<div><img src="${itemSprite('pokeball')}" alt=""><b>${C.startBalls} × Poké Ball</b></div>` +
-          `<div><span class="gift-coin">₽</span><b>${money(C.startMoney)}</b></div>` +
+          `<div><span class="gift-coin">₽</span><b class="num">${money(C.startMoney)}</b></div>` +
         '</div>'
       : '';
     await Modal.open({
-      title: '🎁 ¡BIENVENIDO A LA FASE 3!',
+      title: '🎁 ¡BIENVENIDO A LA FASE 4!',
       html:
-        `<p>Tu partida se ha actualizado y tu equipo conserva todo su progreso${fromVersion === 1 ? '. Además, recibes un regalo:' : '.'}</p>` +
+        `<p>Tu partida se ha actualizado: equipo, Caja del PC, medallas, dinero y objetos intactos${fromVersion === 1 ? '. Además, recibes un regalo:' : '.'}</p>` +
         gift +
         '<ul class="news-list">' +
-          '<li>🥚 <b>Guardería de Renacimiento</b>: desde Nv 20 tus Pokémon pueden renacer con estrellas ★ (+20% estadísticas y +35% EXP por estrella).</li>' +
-          '<li>🏟 <b>Gimnasios</b> de Brock, Misty y Lt. Surge con sus <b>medallas</b>.</li>' +
-          '<li>🗺 <b>Nuevas zonas</b>: Monte Moon, Ruta 24 y Túnel Roca, con ~40 Pokémon nuevos.</li>' +
-          '<li>📖 <b>Mini-Pokédex</b> con marcas de Shiny y Alfa.</li>' +
+          '<li>📖 <b>Los 151 de Kanto</b>, todos obtenibles. Los iniciales aparecen como raros.</li>' +
+          '<li>🏟 <b>Erika, Koga, Sabrina, Blaine y Giovanni</b>, con 5 zonas nuevas.</li>' +
+          '<li>🏆 <b>Liga Pokémon</b> (5 combates seguidos, sin Centro) y la <b>Cueva Celeste</b> con pisos sin fin.</li>' +
+          '<li>🛒 <b>Tienda por pestañas</b>: Master Ball, Revivir, Caramelo Raro, Suero Alfa, piedras, objetos equipables, cebos y vitaminas.</li>' +
+          '<li>🏙 <b>CIUDAD</b>: Casino de huevos, Tutor de MTs, Maestro de Talentos e Incursiones.</li>' +
+          '<li>🔤 Nueva letra más grande y legible.</li>' +
         '</ul>',
       buttons: [{ label: '¡A por ellos!', value: true, cls: 'primary' }]
     });
@@ -3224,6 +4558,7 @@ const Game = {
     );
     if (!ok) return;
     State.save = Save.fresh(State.save.settings);
+    State.league = null;
     const starter = Mon.create(id, C.starterLevel, { zone: 'start' });
     State.save.party.push(starter);
     Team.markCaught(id, starter);
@@ -3232,24 +4567,50 @@ const Game = {
     this.enterWorld(`¡${sp.name} se une a tu aventura! Tienes ${C.startBalls} Poké Balls y ${money(C.startMoney)}.`);
   },
 
-  /* ---------- Botón principal: BUSCAR / HUIR ---------- */
+  /* ---------- Botón principal: BUSCAR / HUIR / LIGA ---------- */
   onMain() {
     if (State.battle && !State.battle.over) this.flee();
+    else if (State.league) League.fightNext();
     else this.startBattle();
   },
 
+  /* Botones contextuales de la arena */
+  onCta(act) {
+    if (State.busy || State.battle) return;
+    const z = DATA.ZONES[State.save.zone];
+    if (act === 'gym' && z.gym) Gym.start(z.gym);
+    else if (act === 'league') League.start();
+    else if (act === 'leagueQuit') League.quit();
+    else if (act === 'floorDown') Cave.setFloor(-1);
+    else if (act === 'floorUp') Cave.setFloor(1);
+  },
+
+  /* Pokémon salvaje según la zona, los cebos y el piso de la Cueva */
   makeWild() {
-    const zone = DATA.ZONES[State.save.zone];
-    const enc = pickWeighted(zone.encounters);
-    return Mon.create(enc.species, rand(enc.min, enc.max), {
-      zone: State.save.zone,
-      shiny: chance(C.shinyChance),
-      alpha: chance(C.alphaChance)
+    const s = State.save;
+    const zone = DATA.ZONES[s.zone];
+    let pool = zone.encounters;
+    if (s.lures.rare > 0) {
+      const rare = pool.filter((e) => e.weight <= C.rareWeightMax);
+      if (rare.length) pool = rare;
+    }
+    const enc = pickWeighted(pool);
+    const offset = zone.cave ? Cave.offset() : 0;
+    const shinyP = C.shinyChance * (s.lures.shiny > 0 ? C.shinyIncenseMult : 1);
+    return Mon.create(enc.species, rand(enc.min, enc.max) + offset, {
+      zone: s.zone,
+      shiny: chance(shinyP),
+      alpha: s.lures.alpha > 0 || chance(C.alphaChance)
     });
   },
 
+  consumeLures() {
+    const L = State.save.lures;
+    for (const k of Object.keys(L)) if (L[k] > 0) L[k]--;
+  },
+
   async startBattle() {
-    if (State.busy || State.battle || !Team.hasTeam()) return;
+    if (State.busy || State.battle || !Team.hasTeam() || State.league) return;
     let lead = Team.lead();
     if (!lead || lead.hp <= 0) { Team.healAll(); lead = Team.lead(); }
     State.busy = true;
@@ -3257,12 +4618,15 @@ const Game = {
     Sfx.menu();
 
     const wild = this.makeWild();
+    this.consumeLures();
     Team.markSeen(wild.speciesId);
+    const zone = DATA.ZONES[State.save.zone];
     State.battle = {
       player: Battle.fighter(lead, 'player'),
       foe: Battle.fighter(wild, 'foe'),
       participants: new Set([lead.uid]),
       trainer: null,
+      cave: !!zone.cave,
       turn: 0, runs: 0, over: false, payday: 0
     };
     const st = State.save.stats;
@@ -3271,7 +4635,8 @@ const Game = {
     if (wild.isAlpha) st.alphaSeen++;
 
     UI.enterBattle();
-    Sfx.encounter();
+    const legend = !!Mon.sp(wild).legendary;
+    if (legend) { Sfx.legend(); UI.shake(true); buzz([200, 80, 200]); } else Sfx.encounter();
     buzz(25);
     await UI.foeEnter();
 
@@ -3288,23 +4653,19 @@ const Game = {
       UI.sparkle('foe', 3);
       buzz([20, 40, 20, 40, 20]);
     }
-    if (wild.isShiny && wild.isAlpha) {
-      await UI.say(`¡¡INCREÍBLE!! ¡Un ${name} SHINY ALFA ha aparecido! ✦`, 1700);
-    } else if (wild.isAlpha) {
-      await UI.say(`¡Cuidado! ¡Un ${name} ALFA salvaje ha aparecido!`, 1300);
-    } else if (wild.isShiny) {
-      await UI.say(`¡Un ${name} salvaje variocolor ha aparecido! ✦`, 1300);
-    } else {
-      await UI.say(`¡Un ${name} salvaje ha aparecido!`);
-    }
+    if (legend) await UI.say(`¡¡Un ${name} LEGENDARIO ha aparecido!!`, 1500);
+    if (wild.isShiny && wild.isAlpha) await UI.say(`¡¡INCREÍBLE!! ¡Un ${name} SHINY ALFA ha aparecido! ✦`, 1700);
+    else if (wild.isAlpha) await UI.say(`¡Cuidado! ¡Un ${name} ALFA salvaje ha aparecido!`, 1300);
+    else if (wild.isShiny) await UI.say(`¡Un ${name} salvaje variocolor ha aparecido! ✦`, 1300);
+    else if (!legend) await UI.say(`¡Un ${name} salvaje ha aparecido!`);
     if (lead.isShiny) UI.sparkle('player', 1);
     await UI.say(`¡Adelante, ${Mon.name(lead)}!`, 360);
+    await Battle.onEnter(State.battle.player);
     State.busy = false;
     UI.refresh();
     UI.note(`¿Qué debería hacer ${Mon.name(lead)}?`);
   },
 
-  /* Ejecuta una acción del jugador en combate (movimiento, objeto o cambio) */
   async battleAction(act) {
     const B = State.battle;
     if (State.busy || !B || B.over) return;
@@ -3312,10 +4673,11 @@ const Game = {
     UI.refresh();
 
     await Battle.turn(act);
-    // Movimientos de carga: el segundo turno se ejecuta solo
-    while (State.battle && !State.battle.over && State.battle.player.charging) {
+    // Carga (Vuelo, Rayo Solar…) y recarga (Hiperrayo) se ejecutan solos
+    while (State.battle && !State.battle.over && (State.battle.player.charging || State.battle.player.recharging)) {
       await wait(160);
-      await Battle.turn({ kind: 'move', id: State.battle.player.charging });
+      const P = State.battle.player;
+      await Battle.turn(P.recharging ? { kind: 'recharge' } : { kind: 'move', id: P.charging });
     }
 
     State.busy = false;
@@ -3326,13 +4688,13 @@ const Game = {
   onMove(i) {
     const B = State.battle;
     if (State.busy || !B || B.over) return;
-    const mon = B.player.mon;
-    const allOut = mon.moves.every((s) => s.pp <= 0);
+    const moves = Battle.movesOf(B.player);
+    const allOut = moves.every((s) => s.pp <= 0);
     let moveId;
     if (allOut) {
       moveId = 'struggle';
     } else {
-      const slot = mon.moves[i];
+      const slot = moves[i];
       if (!slot) return;
       if (slot.pp <= 0) { Sfx.error(); UI.note('¡No quedan PP para este movimiento!'); return; }
       moveId = slot.id;
@@ -3357,30 +4719,59 @@ const Game = {
     if (!res) return;
     if (res.zone) this.setZone(res.zone);
     else if (res.gym) await Gym.start(res.gym);
+    else if (res.league) {
+      if (DATA.ZONES[State.save.zone].league !== true) this.setZone('victoryroad');
+      await League.start();
+    }
   },
 
   async onDaycare(pre = null) {
+    if (State.league) return;
     const res = await Menus.openDaycare(pre);
-    if (!res || !res.move) return;
+    if (!res || !res.moves) return;
     const list = res.src === 'box' ? State.save.box : State.save.party;
     const m = list[res.i];
     if (!m || !Mon.canRebirth(m)) return;
     State.busy = true;
     UI.refresh();
-    await Rebirth.perform(m, res.move);
+    await Rebirth.perform(m, res.moves);
     State.busy = false;
     UI.refresh();
+  },
+
+  /* ---------- CIUDAD ---------- */
+  async onCity() {
+    for (;;) {
+      const res = await Menus.openCity();
+      if (!res) return;
+      if (res.egg) {
+        State.busy = true;
+        UI.refresh();
+        await Gacha.buy(res.egg);
+        State.busy = false;
+        UI.refresh();
+      } else if (res.tm) {
+        await Menus.teachTM(res.tm);
+      } else if (res.slot) {
+        await Menus.buyInheritSlot();
+      } else if (res.talent) {
+        await Menus.rollTalent();
+      } else if (res.raid) {
+        const ok = await Modal.confirm('💀 ¿ENTRAR EN LA INCURSIÓN?',
+          `<p>Pagarás <b class="num">${money(C.raid.entry)}</b> de entrada. Si pierdes, no se devuelve.</p>`, '💀 ¡Adelante!', 'Mejor no');
+        if (ok) { await Raid.start(); return; }
+      }
+    }
   },
 
   async flee() {
     const B = State.battle;
     if (State.busy || !B || B.over) return;
-    if (B.trainer) { Sfx.error(); UI.note('¡No puedes huir de un combate contra un Líder!'); return; }
+    if (B.trainer || B.raid) { Sfx.error(); UI.note('¡No puedes huir de este combate!'); return; }
     State.busy = true;
     UI.refresh();
     Sfx.menu();
     B.runs++;
-    // Fórmula de huida de Gen 1
     const ps = Battle.speedOf(B.player), fs = Battle.speedOf(B.foe);
     const div = Math.floor(fs / 4) % 256;
     const f = div === 0 ? 256 : Math.floor(ps * 32 / div) + 30 * B.runs;
@@ -3399,9 +4790,10 @@ const Game = {
     if (State.battle && !State.battle.over) UI.note(`¿Qué debería hacer ${Mon.name(State.battle.player.mon)}?`);
   },
 
-  /* ---------- Centro Pokémon: cura a todo el equipo ---------- */
+  /* ---------- Centro Pokémon ---------- */
   async heal() {
     if (State.busy || State.battle || !Team.hasTeam()) return;
+    if (State.league) { Sfx.error(); UI.note('¡En la Liga no hay Centro Pokémon entre combates!'); return; }
     State.busy = true;
     UI.refresh();
     const before = Team.lead();
@@ -3410,7 +4802,7 @@ const Game = {
     Sfx.heal();
     Team.healAll();
     const after = Team.lead();
-    if (after !== before) {
+    if (after !== before || oldHp <= 0) {
       UI.renderPlayer();
       await UI.playerEnter();
       UI.healFx();
@@ -3430,7 +4822,7 @@ const Game = {
 
   /* ---------- Zona ---------- */
   setZone(id) {
-    if (State.busy || State.battle || !DATA.ZONES[id]) return;
+    if (State.busy || State.battle || State.league || !DATA.ZONES[id]) return;
     if (!Gym.zoneUnlocked(id)) { Sfx.error(); return; }
     if (State.save.zone === id) return;
     Sfx.menu();
@@ -3441,7 +4833,6 @@ const Game = {
     UI.note(`Has llegado a ${DATA.ZONES[id].name}. ${DATA.ZONES[id].hint}`);
   },
 
-  /* ---------- Velocidad y sonido ---------- */
   cycleSpeed() {
     const list = C.speeds;
     const s = State.save.settings;
@@ -3467,6 +4858,7 @@ const Game = {
     const st = State.save.stats;
     const set = State.save.settings;
     const dex = Team.dexCounts();
+    const stat = (v, label) => `<div><b class="num">${v}</b><span>${label}</span></div>`;
     const res = await Modal.open({
       title: '⚙ AJUSTES',
       html:
@@ -3475,14 +4867,12 @@ const Game = {
           `<button type="button" id="optVibe" class="set-btn ${set.vibration ? 'on' : ''}">${set.vibration ? '📳 Vibración: SÍ' : '📴 Vibración: NO'}</button>` +
         '</div></div>' +
         '<div class="set-group"><h3>ESTADÍSTICAS</h3><div class="set-stats">' +
-          `<div><b>${st.battles}</b><span>Combates</span></div>` +
-          `<div><b>${st.wins}</b><span>Victorias</span></div>` +
-          `<div><b>${st.caught}</b><span>Capturas</span></div>` +
-          `<div><b>${dex.caught}/${dex.total}</b><span>Pokédex</span></div>` +
-          `<div><b>${Object.keys(State.save.badges).length}/${Object.keys(DATA.BADGES).length}</b><span>Medallas</span></div>` +
-          `<div><b>${st.rebirths}</b><span>Renacer</span></div>` +
-          `<div><b>${st.shinySeen}</b><span>✦ vistos</span></div>` +
-          `<div><b>${st.alphaSeen}</b><span>Alfa vistos</span></div>` +
+          stat(st.battles, 'Combates') + stat(st.wins, 'Victorias') + stat(st.caught, 'Capturas') +
+          stat(`${dex.caught}/${dex.total}`, 'Pokédex') +
+          stat(`${Object.keys(State.save.badges).length}/${Object.keys(DATA.BADGES).length}`, 'Medallas') +
+          stat(st.leagueWins, 'Ligas') + stat(st.rebirths, 'Renacer') + stat(st.raidsWon, 'Incursiones') +
+          stat(st.eggs, 'Huevos') + stat(st.shinySeen, '✦ vistos') + stat(st.alphaSeen, 'Alfa vistos') +
+          stat(State.save.cave.maxFloor, 'Piso Cueva') +
         '</div></div>' +
         '<div class="set-group"><h3>COPIA DE SEGURIDAD</h3>' +
           '<textarea id="saveArea" class="set-area" placeholder="Pulsa EXPORTAR para generar tu código, o pega aquí un código para importarlo." spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>' +
@@ -3565,6 +4955,7 @@ const Game = {
 
   async resetGame() {
     State.battle = null;
+    State.league = null;
     State.busy = false;
     Save.reset();
     UI.els.foeSpot.hidden = true;
@@ -3579,6 +4970,7 @@ const Game = {
 
   applyImport(data, from) {
     State.battle = null;
+    State.league = null;
     State.busy = false;
     State.save = data;
     Save.write();

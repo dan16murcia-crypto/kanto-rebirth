@@ -24,7 +24,7 @@
   <link rel="preconnect" href="https://raw.githubusercontent.com" crossorigin>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600;700&family=Press+Start+2P&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=VT323&display=swap">
   <link rel="stylesheet" href="style.css">
 
   <script src="data.js" defer></script>
@@ -48,6 +48,8 @@
         <button id="btnSettings" class="chip" type="button" aria-label="Ajustes">⚙</button>
       </div>
     </header>
+    <!-- Cebos activos, Liga en curso… -->
+    <div id="strip" class="strip" hidden></div>
 
     <!-- ================= MITAD SUPERIOR: ARENA ================= -->
     <main id="arena" class="arena zone-route1" aria-label="Arena de combate">
@@ -107,8 +109,8 @@
       <!-- Mensaje cuando no hay combate -->
       <div id="idleHint" class="idle-hint">
         <div class="grass-tuft" aria-hidden="true"><span></span><span></span><span></span></div>
-        <p>Pulsa <b>BUSCAR</b> para<br>explorar la zona</p>
-        <button id="gymCta" class="gym-cta" type="button" hidden></button>
+        <p id="idleText">Pulsa <b>BUSCAR</b> para<br>explorar la zona</p>
+        <div id="ctas" class="ctas" hidden></div>
       </div>
 
       <div id="fxLayer" class="fx-layer" aria-hidden="true"></div>
@@ -131,10 +133,11 @@
       </div>
 
       <div class="utility">
-        <button id="btnHeal" class="util-btn util-heal" type="button">✚ Centro</button>
-        <button id="btnShop" class="util-btn util-shop" type="button">🛒 Tienda</button>
-        <button id="btnRebirth" class="util-btn util-reb" type="button">🥚 Renacer</button>
-        <button id="btnMap" class="util-btn util-map" type="button">🗺 Mapa</button>
+        <button id="btnHeal" class="util-btn util-heal" type="button"><i aria-hidden="true">✚</i><span>Centro</span></button>
+        <button id="btnShop" class="util-btn util-shop" type="button"><i aria-hidden="true">🛒</i><span>Tienda</span></button>
+        <button id="btnRebirth" class="util-btn util-reb" type="button"><i aria-hidden="true">🥚</i><span>Renacer</span></button>
+        <button id="btnMap" class="util-btn util-map" type="button"><i aria-hidden="true">🗺</i><span>Mapa</span></button>
+        <button id="btnCity" class="util-btn util-city" type="button"><i aria-hidden="true">🏙</i><span>CIUDAD</span></button>
       </div>
     </section>
   </div>
@@ -143,7 +146,7 @@
   <div id="starter" class="starter" hidden>
     <div class="starter-inner">
       <img class="starter-ball" src="icon.svg" alt="" draggable="false">
-      <h1 class="starter-title">Kanto<br>Rebirth<span>Fase 3 · Gimnasios y Renacimiento</span></h1>
+      <h1 class="starter-title">Kanto<br>Rebirth<span>Fase 4 · Kanto 151 y Endgame</span></h1>
       <p class="starter-sub">El Profesor Oak te ofrece un compañero.<br>¡Elige bien!</p>
       <div id="starterList" class="starter-list"></div>
       <p class="starter-foot">La partida se guarda automáticamente en este dispositivo.</p>
