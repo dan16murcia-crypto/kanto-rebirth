@@ -9,7 +9,7 @@
    · Fuentes de Google: se sirven de caché y se actualizan en segundo plano.
    Si cambias algo importante de este archivo, sube el número de VERSION.
    ===================================================================== */
-const VERSION = 'kanto-rebirth-v4.0.0';
+const VERSION = 'kanto-rebirth-v4.1.0';
 const APP_CACHE = `app-${VERSION}`;
 const SPRITE_CACHE = 'pokeapi-sprites-v1';
 const FONT_CACHE = 'fonts-v1';

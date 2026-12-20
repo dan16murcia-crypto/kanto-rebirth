@@ -761,7 +761,7 @@ const UI = {
   init() {
     const ids = ['arena', 'foeInfo', 'foeName', 'foeLv', 'foeTypes', 'foeStatus', 'foeTeam', 'foeHpFill', 'foeSpot', 'foeSprite',
       'plSpot', 'plSprite', 'plInfo', 'plName', 'plStars', 'plLv', 'plTypes', 'plStatus', 'plHpFill', 'plHpText',
-      'plExpFill', 'idleHint', 'idleText', 'ctas', 'fxLayer', 'flash', 'logPrev', 'logCur', 'moves', 'btnMain', 'btnBag', 'btnTeam',
+      'plExpFill', 'idleHint', 'idleText', 'idleExtra', 'ctas', 'app', 'fxLayer', 'flash', 'logPrev', 'logCur', 'moves', 'btnMain', 'btnBag', 'btnTeam',
       'btnHeal', 'btnShop', 'btnRebirth', 'btnMap', 'btnCity', 'btnDex', 'btnSpeed', 'btnMute', 'btnSettings', 'zoneName', 'zoneLevels',
       'medals', 'money', 'strip', 'starter', 'starterList', 'evo', 'evoImg', 'evoText', 'evoBtn', 'reb', 'rebStage', 'rebText', 'rebBtn'];
     for (const id of ids) this.els[id] = document.getElementById(id);
@@ -973,7 +973,15 @@ const UI = {
     this.els.medals.title = ids.map((id) => `${DATA.BADGES[id].name}: ${State.save.badges[id] ? 'conseguida' : 'pendiente'}`).join(' · ');
   },
 
-  /* Botones contextuales de la zona en la arena (sin combate) */
+  /* Modo de la interfaz: exploración (acciones de zona + barra inferior)
+     o combate (4 movimientos + fila de combate, sin barra inferior) */
+  setMode(battle) {
+    const app = this.els.app;
+    if (app && app.classList.contains('battle') !== battle) app.classList.toggle('battle', battle);
+  },
+
+  /* Información de la zona dentro de la arena (sin botones) y botones de
+     Gimnasio / Liga / Cueva en la zona inferior de controles */
   renderCtas() {
     const el = this.els.ctas;
     const s = State.save;
@@ -981,28 +989,29 @@ const UI = {
     const off = State.busy || !!State.battle;
     let html = '';
     let text = 'Pulsa <b>BUSCAR</b> para<br>explorar la zona';
+    let extra = '';
 
     if (State.league) {
       const L = State.league;
       const next = DATA.LEAGUE.members[L.idx];
-      text = `<b>${esc(DATA.LEAGUE.name.toUpperCase())}</b>`;
-      html = `<div class="league-steps">${DATA.LEAGUE.members.map((m, i) =>
+      text = `<b>${esc(DATA.LEAGUE.name.toUpperCase())}</b><br>Siguiente: ${esc(next.name)}`;
+      extra = `<div class="league-steps">${DATA.LEAGUE.members.map((m, i) =>
         `<i class="${i < L.idx ? 'done' : i === L.idx ? 'cur' : ''}" style="--gc:${DATA.TYPES[m.type].color}">${i < L.idx ? '✓' : i + 1}</i>`).join('')}</div>` +
-        `<p class="cta-note">Siguiente: <b>${esc(next.name)}</b> · sin Centro</p>` +
-        `<button class="gym-cta ghost" data-act="leagueQuit" type="button" ${off ? 'disabled' : ''}>🏳 Retirarse</button>`;
+        '<p class="cta-note">Sin Centro Pokémon entre combates</p>';
+      html = `<button class="gym-cta ghost" data-act="leagueQuit" type="button" ${off ? 'disabled' : ''}>🏳 <span>Retirarse de la Liga</span></button>`;
     } else {
       if (z.gym) {
         const g = DATA.GYMS[z.gym];
         const unlocked = Gym.unlocked(z.gym);
         const won = !!s.badges[g.badge];
         html += `<button class="gym-cta ${won ? 'won' : ''}" data-act="gym" type="button" ${!unlocked || off ? 'disabled' : ''}>` +
-          (unlocked ? `${this.medalSvg(g.badge, won, 18)}<span>${won ? 'Revancha con' : 'Retar a'} ${esc(g.leader)}</span>`
+          (unlocked ? `${this.medalSvg(g.badge, won, 20)}<span>${won ? 'Revancha con' : 'Retar a'} ${esc(g.leader)}</span>`
                     : `🔒 <span>${esc(g.leader)} · requiere ${esc(DATA.BADGES[g.requires].name)}</span>`) + '</button>';
       }
       if (z.league) {
         const ok = League.unlocked();
         html += `<button class="gym-cta league-cta ${s.champion ? 'won' : ''}" data-act="league" type="button" ${!ok || off ? 'disabled' : ''}>` +
-          (ok ? `🏆 <span>${s.champion ? 'Revancha en la' : 'Entrar en la'} Liga Pokémon</span>`
+          (ok ? `🏆 <span>${s.champion ? 'Revancha en la Liga' : 'Entrar en la Liga'}</span>`
               : `🔒 <span>Liga · requiere ${esc(DATA.BADGES[DATA.LEAGUE.requires].name)}</span>`) + '</button>';
       }
       if (z.cave) {
@@ -1017,7 +1026,9 @@ const UI = {
       }
     }
     this.els.idleText.innerHTML = text;
-    this.els.idleHint.classList.toggle('compact', !!State.league || !!z.cave);
+    this.els.idleExtra.innerHTML = extra;
+    this.els.idleExtra.hidden = !extra;
+    this.els.idleHint.classList.toggle('compact', !!extra);
     el.innerHTML = html;
     el.hidden = !html;
   },
@@ -1257,6 +1268,7 @@ const UI = {
     this.els.btnDex.disabled = busy || inBattle || !has;
     this.els.btnRebirth.classList.toggle('ready', has && !inBattle && !L && Team.all().some((m) => Mon.canRebirth(m)));
     this.els.btnSettings.disabled = busy;
+    this.setMode(!!B);
     this.renderCtas();
     this.renderStrip();
     this.renderMoney();
@@ -1426,6 +1438,7 @@ const UI = {
 
   /* Cartel de presentación (Líder, Alto Mando, Campeón o Jefe de incursión) */
   async trainerBanner(o) {
+    this.setMode(true);
     const el = document.createElement('div');
     el.className = 'gym-banner' + (o.cls ? ' ' + o.cls : '');
     el.style.setProperty('--gc', o.color);

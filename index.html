@@ -55,62 +55,64 @@
     <main id="arena" class="arena zone-route1" aria-label="Arena de combate">
       <div class="arena-deco" aria-hidden="true"></div>
 
-      <!-- Caja del rival -->
-      <section id="foeInfo" class="infobox foe-info" hidden>
-        <div class="ib-row">
-          <span id="foeName" class="ib-name">—</span>
-          <span id="foeLv" class="ib-lv">Nv1</span>
-        </div>
-        <div class="ib-tags">
-          <span id="foeTypes" class="ib-types"></span>
-          <span id="foeStatus" class="status-tag" hidden></span>
-          <span id="foeTeam" class="foe-team" hidden></span>
-        </div>
-        <div class="hp-row">
-          <span class="hp-label">PS</span>
-          <div class="hp-track"><div id="foeHpFill" class="hp-fill"></div></div>
-        </div>
-      </section>
+      <!-- Franja superior: rival (o mensaje de exploración) -->
+      <div class="arena-row arena-top">
+        <section id="foeInfo" class="infobox foe-info" hidden>
+          <div class="ib-row">
+            <span id="foeName" class="ib-name">—</span>
+            <span id="foeLv" class="ib-lv">Nv1</span>
+          </div>
+          <div class="ib-tags">
+            <span id="foeTypes" class="ib-types"></span>
+            <span id="foeStatus" class="status-tag" hidden></span>
+            <span id="foeTeam" class="foe-team" hidden></span>
+          </div>
+          <div class="hp-row">
+            <span class="hp-label">PS</span>
+            <div class="hp-track"><div id="foeHpFill" class="hp-fill"></div></div>
+          </div>
+        </section>
 
-      <!-- Pokémon rival -->
-      <div id="foeSpot" class="spot foe-spot" hidden>
-        <div class="platform"></div>
-        <div class="sprite-wrap"><img id="foeSprite" class="sprite" alt="" draggable="false"></div>
+        <div id="foeSpot" class="spot foe-spot" hidden>
+          <div class="platform"></div>
+          <div class="sprite-wrap"><img id="foeSprite" class="sprite" alt="" draggable="false"></div>
+        </div>
+
+        <!-- Fuera de combate: solo información, sin botones -->
+        <div id="idleHint" class="idle-hint">
+          <div class="grass-tuft" aria-hidden="true"><span></span><span></span><span></span></div>
+          <p id="idleText">Pulsa <b>BUSCAR</b> para<br>explorar la zona</p>
+          <div id="idleExtra" class="idle-extra" hidden></div>
+        </div>
       </div>
 
-      <!-- Pokémon del jugador (espalda) -->
-      <div id="plSpot" class="spot pl-spot">
-        <div class="platform"></div>
-        <div class="sprite-wrap bob"><img id="plSprite" class="sprite back" alt="" draggable="false"></div>
-      </div>
+      <!-- Franja inferior: jugador a la izquierda y su ficha a la derecha -->
+      <div class="arena-row arena-bottom">
+        <div id="plSpot" class="spot pl-spot">
+          <div class="platform"></div>
+          <div class="sprite-wrap bob"><img id="plSprite" class="sprite back" alt="" draggable="false"></div>
+        </div>
 
-      <!-- Caja del jugador -->
-      <section id="plInfo" class="infobox pl-info">
-        <div class="ib-row">
-          <span id="plName" class="ib-name">—</span>
-          <span id="plStars" class="ib-stars" title="Estrellas de Renacimiento">★0</span>
-          <span id="plLv" class="ib-lv">Nv5</span>
-        </div>
-        <div class="ib-tags">
-          <span id="plTypes" class="ib-types"></span>
-          <span id="plStatus" class="status-tag" hidden></span>
-        </div>
-        <div class="hp-row">
-          <span class="hp-label">PS</span>
-          <div class="hp-track"><div id="plHpFill" class="hp-fill"></div></div>
-        </div>
-        <div class="hp-num"><span id="plHpText">0/0</span></div>
-        <div class="exp-row">
-          <span class="exp-label">EXP</span>
-          <div class="exp-track"><div id="plExpFill" class="exp-fill"></div></div>
-        </div>
-      </section>
-
-      <!-- Mensaje cuando no hay combate -->
-      <div id="idleHint" class="idle-hint">
-        <div class="grass-tuft" aria-hidden="true"><span></span><span></span><span></span></div>
-        <p id="idleText">Pulsa <b>BUSCAR</b> para<br>explorar la zona</p>
-        <div id="ctas" class="ctas" hidden></div>
+        <section id="plInfo" class="infobox pl-info">
+          <div class="ib-row">
+            <span id="plName" class="ib-name">—</span>
+            <span id="plStars" class="ib-stars" title="Estrellas de Renacimiento">★0</span>
+            <span id="plLv" class="ib-lv">Nv5</span>
+          </div>
+          <div class="ib-tags">
+            <span id="plTypes" class="ib-types"></span>
+            <span id="plStatus" class="status-tag" hidden></span>
+          </div>
+          <div class="hp-row">
+            <span class="hp-label">PS</span>
+            <div class="hp-track"><div id="plHpFill" class="hp-fill"></div></div>
+            <span id="plHpText" class="hp-num">0/0</span>
+          </div>
+          <div class="exp-row">
+            <span class="exp-label">EXP</span>
+            <div class="exp-track"><div id="plExpFill" class="exp-fill"></div></div>
+          </div>
+        </section>
       </div>
 
       <div id="fxLayer" class="fx-layer" aria-hidden="true"></div>
@@ -124,7 +126,11 @@
     </section>
 
     <section class="controls">
-      <div id="moves" class="moves"></div>
+      <!-- En combate: 4 movimientos -->
+      <div id="moves" class="moves idle"></div>
+
+      <!-- Fuera de combate: Gimnasio / Liga / pisos de la Cueva -->
+      <div id="ctas" class="zone-bar" hidden></div>
 
       <div class="actions">
         <button id="btnMain" class="act act-main" type="button">⚔ BUSCAR</button>
@@ -137,7 +143,7 @@
         <button id="btnShop" class="util-btn util-shop" type="button"><i aria-hidden="true">🛒</i><span>Tienda</span></button>
         <button id="btnRebirth" class="util-btn util-reb" type="button"><i aria-hidden="true">🥚</i><span>Renacer</span></button>
         <button id="btnMap" class="util-btn util-map" type="button"><i aria-hidden="true">🗺</i><span>Mapa</span></button>
-        <button id="btnCity" class="util-btn util-city" type="button"><i aria-hidden="true">🏙</i><span>CIUDAD</span></button>
+        <button id="btnCity" class="util-btn util-city" type="button"><i aria-hidden="true">🏙</i><span>Ciudad</span></button>
       </div>
     </section>
   </div>

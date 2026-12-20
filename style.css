@@ -1889,30 +1889,151 @@ b, strong, h1, h2, h3, .mv-name, .act, .util-btn, .tab-btn { font-weight: 400; }
 .medals { line-height: 1; }
 .medals b { line-height: 1; font-size: 16px; }
 
-/* ---------- Arena compacta para Liga y Cueva ---------- */
-.idle-hint.compact { top: 5%; }
-.idle-hint.compact .grass-tuft { display: none; }
 .var-badge.boss { background: #2a0808; color: #ff8a8a; border-color: #ff3b3b; }
-/* Los botones de zona siempre quedan por encima de la ficha del jugador */
-.idle-hint { z-index: 6; }
+
+/* =====================================================================
+   FASE 4.1 · LAYOUT MÓVIL SIN SOLAPAMIENTOS
+   - Altura real de la pantalla (100dvh) aunque se vea la barra de Chrome.
+   - Arena en dos franjas (rival arriba, jugador abajo) con flexbox.
+   - Fuera de combate no se ven los 4 movimientos; en combate se oculta
+     la barra Centro/Tienda/Renacer/Mapa/Ciudad.
+   ===================================================================== */
+html, body { height: 100%; height: 100dvh; }
+#app { height: 100vh; height: 100dvh; min-height: 0; }
+
+/* ---------- Arena: dos franjas verticales ---------- */
+.arena {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 220px;
+}
+.arena-row {
+  position: relative;
+  z-index: 2;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  gap: 6px;
+  padding: 8px;
+  container-type: size;            /* los sprites se adaptan a la franja */
+}
+.arena-top { align-items: flex-start; justify-content: space-between; }
+.arena-bottom { align-items: flex-end; justify-content: space-between; }
+
+/* Nada flota: todo ocupa su sitio dentro de su franja */
+.spot, .infobox, .idle-hint {
+  position: relative;
+  top: auto; right: auto; bottom: auto; left: auto;
+}
+.spot { flex: 0 0 auto; align-self: stretch; display: flex; align-items: flex-end; justify-content: center; }
+.foe-spot { order: 2; }
+.foe-info { order: 1; }
+.infobox { width: auto; flex: 1 1 auto; min-width: 0; max-width: 250px; z-index: 3; }
+.pl-info { margin-left: auto; }
+
+/* Sprites: limitados por el ancho de la pantalla y por la altura de su franja */
+.sprite { width: min(150px, 38vw, 96cqh); }
+.sprite.alpha { width: min(176px, 44vw, 108cqh); }
+.sprite.back { width: min(168px, 42vw, 104cqh); }
+.sprite.back.alpha { width: min(196px, 48vw, 116cqh); }
+.sprite.raid-boss, .sprite.raid-boss.alpha { transform: scale(1.25); }
+.platform { bottom: 2%; }
+
+/* Ficha del jugador más compacta (PS en la misma línea que la barra) */
+.ib-tags { margin: 3px 0 5px; }
+.hp-row .hp-num { flex: 0 0 auto; margin: 0 0 0 2px; font-size: 17px; line-height: 1; text-align: right; }
+.pl-info .exp-row { margin-top: 5px; }
+
+/* Mensaje de exploración: centrado en la franja superior, sin botones */
+.idle-hint {
+  z-index: 2;
+  flex: 1 1 auto;
+  align-self: center;
+  width: auto;
+  margin: 0 auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.idle-hint p { margin: 4px 0 0; font-size: 21px; line-height: 1.1; }
+.idle-hint .grass-tuft { height: 30px; }
+.idle-hint.compact .grass-tuft { display: none; }
+.idle-extra { display: flex; flex-direction: column; align-items: center; gap: 4px; margin-top: 6px; }
+.idle-extra .cta-note { margin: 0 !important; font-size: 17px !important; }
+
+/* ---------- Log: justo para 2 líneas ---------- */
+.log { height: 62px; margin: 8px 8px 0; padding: 5px 12px; }
+.log-cur { font-size: 23px; line-height: 25px; }
+
+/* ---------- Controles ---------- */
+.controls { gap: 7px; padding: 8px 8px calc(8px + var(--safe-b)); }
+#app { padding-bottom: 0; }
+.moves.idle { display: none; }                      /* sin combate: fuera ataques */
+#app.battle .zone-bar { display: none; }
+#app.battle .utility { display: none; }             /* en combate: más aire para la arena */
+
+/* Barra de la zona (Gimnasio / Liga / Cueva) */
+.zone-bar { display: flex; gap: 6px; align-items: stretch; animation: fadeIn .25s ease-out; }
+.zone-bar .gym-cta {
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: center;
+  margin: 0;
+  min-height: 44px;
+  padding: 4px 10px;
+  font-size: 20px;
+  animation: none;
+  box-shadow: inset 0 -3px 0 rgba(0,0,0,.25), 0 3px 0 var(--ink);
+}
+.zone-bar .gym-cta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
+.zone-bar .gym-cta:not(:disabled):not(.won):not(.ghost) { animation: pulse 1.8s ease-in-out infinite; }
+.zone-bar .gym-cta:disabled { background: var(--panel); color: var(--muted); font-size: 18px; opacity: .85; }
+.zone-bar .gym-cta.ghost { background: linear-gradient(180deg, #4a5468, #343c4e); color: #fff; }
+.zone-bar .floor-sel { flex: 1 1 0; display: flex; gap: 6px; }
+.zone-bar .floor-btn { width: 52px; height: 44px; flex: 0 0 auto; }
+.zone-bar .floor-num { flex: 1 1 auto; justify-content: center; min-width: 0; background: var(--panel); border: 2px solid var(--line); }
+
+/* ---------- Barra inferior de 5 botones, más baja ---------- */
+.util-btn { min-height: 44px; padding: 2px; gap: 0; }
+.util-btn i { font-size: 18px; }
+.util-btn span, .util-city span { font-size: 17px; }
+
+/* ---------- Pantallas bajas (barra del navegador visible) ---------- */
 @media (max-height: 740px) {
-  .idle-hint { top: 3%; right: 3%; width: 58%; }
+  .topbar { height: 46px; }
+  .log { height: 58px; }
+  .log-cur { font-size: 21px; line-height: 23px; }
+  .move-btn { min-height: 54px; padding: 5px 10px; }
+  .mv-name { font-size: 23px; }
+  .act { min-height: 48px; }
+  .zone-bar .gym-cta, .zone-bar .floor-btn { min-height: 40px; height: 40px; }
+  .util-btn { min-height: 40px; }
+  .util-btn i { font-size: 16px; }
+  .util-btn span, .util-city span { font-size: 16px; }
   .idle-hint .grass-tuft { display: none; }
   .idle-hint p { font-size: 19px; }
-  .ctas { gap: 4px; margin-top: 4px; }
-  .gym-cta { min-height: 34px; padding: 3px 10px; font-size: 17px; }
-  .league-steps i { width: 22px; height: 22px; font-size: 15px; }
-  .floor-btn { width: 34px; height: 34px; }
-  .floor-num { min-width: 84px; font-size: 18px; }
+  .arena-row { padding: 6px; }
 }
-@media (max-height: 740px) {
-  /* En pantallas bajas los botones de zona flotan como una tarjeta legible */
-  .idle-hint.compact, .idle-hint:has(.ctas:not([hidden])) {
-    padding: 6px 6px 8px;
-    border: 2px solid var(--line);
-    border-radius: 12px;
-    background: rgba(10, 14, 22, .9);
-    box-shadow: 0 3px 0 var(--ink);
-  }
-  .idle-hint .cta-note { font-size: 16px !important; }
+@media (max-height: 620px) {
+  .strip { display: none; }
+  .controls { gap: 5px; }
+  .move-btn { min-height: 48px; }
+  .mv-meta { margin-top: 1px; font-size: 16px; }
+}
+@media (max-width: 370px) {
+  .util-btn span, .util-city span { font-size: 15px; }
+  .infobox { max-width: 215px; padding: 6px 8px 7px; }
+}
+/* Ajustes finos 4.1 */
+.sprite.back { width: min(152px, 38vw, 100cqh); }
+.sprite.back.alpha { width: min(176px, 43vw, 112cqh); }
+.pl-info { max-width: 262px; }
+.zone-info, .zone-sub { overflow: hidden; }
+.zone-sub { white-space: nowrap; }
+.act { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 6px; }
+@media (max-width: 370px) {
+  .act-main { font-size: 22px; }
+  .pl-info { max-width: 228px; }
 }
